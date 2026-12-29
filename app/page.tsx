@@ -3,10 +3,14 @@
 import { useState, useEffect, useRef } from "react";
 import { supabase } from "@/lib/supabase";
 import {
-  MessageCircle, Send, Users, Shield, Zap,
+  MessageCircle, Send, Users, Shield, Zap, Paperclip, FileText, X,
   ThumbsUp, Lightbulb, PartyPopper, Smile, ArrowBigUp, ArrowBigDown, Loader2
 } from "lucide-react";
 import Link from "next/link";
+
+import RedditEditor from "@/components/RedditEditor";
+import PostContent from "@/components/PostContent";
+import { uploadToAttachments } from "@/lib/storage";
 
 export default function Home() {
   const [allPosts, setAllPosts] = useState<any[]>([]);
@@ -31,6 +35,24 @@ export default function Home() {
   const [comments, setComments] = useState<any[]>([]);
   const [commentContent, setCommentContent] = useState("");
   const [isCommentAnon, setIsCommentAnon] = useState(false);
+
+  // State quản lý file đính kèm
+  const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
+  const [isUploading, setIsUploading] = useState(false);
+
+  useEffect(() => {
+    const saved = localStorage.getItem("post_draft");
+    if (!saved) return;
+    try {
+      const draft = JSON.parse(saved);
+      if (draft.title) setTitle(draft.title);
+      if (draft.content) setContent(draft.content);
+      if (draft.postType) setPostType(draft.postType);
+      if (typeof draft.isAnonymous === "boolean") setIsAnonymous(draft.isAnonymous);
+    } catch {
+      localStorage.removeItem("post_draft");
+    }
+  }, []);
 
   // 1. Khi đổi Filter hoặc khởi tạo -> Reset lại trang 1
   useEffect(() => {
@@ -83,23 +105,50 @@ export default function Home() {
   const handleCreatePost = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!session) return;
-    setMessage("Đang đăng bài...");
+    if (!content.trim() && selectedFiles.length === 0) {
+      return setMessage("Vui lòng nhập nội dung hoặc đính kèm file!");
+    }
 
+    setIsUploading(true);
+    setMessage("Đang tải file lên...");
+
+    // 1. Upload files lên Supabase Storage
+    const uploadedDocs = [];
+    for (const file of selectedFiles) {
+      try {
+        uploadedDocs.push(await uploadToAttachments(file, "post-docs"));
+      } catch (err: any) {
+        setMessage(`Lỗi tải file "${file.name}": ${err.message}`);
+        setIsUploading(false);
+        return;
+      }
+    }
+
+    // 2. Gửi Data (Post + Docs) xuống Backend
+    setMessage("Đang lưu bài viết...");
     const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/posts`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${session.access_token}` },
-      body: JSON.stringify({ title, content, isAnonymous, type: postType }),
+      body: JSON.stringify({
+        title,
+        content,
+        isAnonymous,
+        type: postType,
+        documents: uploadedDocs // Truyền mảng file đã upload
+      }),
     });
 
     if (res.ok) {
       setMessage("Đăng bài thành công!");
       setTitle(""); setContent(""); setIsAnonymous(false); setPostType('DISCUSSION');
-      // Đăng xong tải lại trang 1 để thấy bài mới
-      setPage(1);
-      setHasMore(true);
+      setSelectedFiles([]); // Clear file
+      setPage(1); setHasMore(true);
       loadPosts(session.access_token, 1, filter, true);
       setTimeout(() => setMessage(""), 3000);
+    } else {
+      setMessage("Có lỗi khi lưu bài viết.");
     }
+    setIsUploading(false);
   };
 
   const handleReact = async (postId: string, reactionType: string) => {
@@ -168,6 +217,16 @@ export default function Home() {
     }
   };
 
+  const handleUploadInlineImage = async (file: File): Promise<string | null> => {
+    try {
+      const uploaded = await uploadToAttachments(file, "post-images");
+      return uploaded.url;
+    } catch (err: any) {
+      setMessage(`Tải ảnh lên thất bại: ${err.message}`);
+      return null;
+    }
+  };
+
   if (loadingSession) return <div className="min-h-[80vh] flex items-center justify-center">Đang tải...</div>;
   if (!session) return (
     <div className="flex flex-col items-center justify-center min-h-[80vh] text-center px-4 space-y-8 py-20">
@@ -206,27 +265,112 @@ export default function Home() {
     <div className="max-w-3xl mx-auto p-4 sm:p-6 space-y-6 font-sans pb-20">
 
       <form onSubmit={handleCreatePost} className="bg-white dark:bg-zinc-900 p-6 rounded-2xl shadow-sm border border-zinc-200 dark:border-zinc-800">
-        <div className="flex gap-4 mb-4">
-          <button type="button" onClick={() => setPostType('DISCUSSION')} className={`px-4 py-1.5 rounded-full text-sm font-semibold transition-colors ${postType === 'DISCUSSION' ? 'bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-400' : 'text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800'}`}>
+        <div className="flex gap-2 mb-4">
+          <button
+            type="button"
+            onClick={() => setPostType('DISCUSSION')}
+            className={`px-4 py-1.5 rounded-full text-sm font-semibold transition-colors ${postType === 'DISCUSSION'
+              ? 'bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-400'
+              : 'text-zinc-500 hover:bg-zinc-100 dark:text-zinc-400 dark:hover:bg-zinc-800'
+              }`}
+          >
             ✏️ Bài viết
           </button>
-          <button type="button" onClick={() => setPostType('QA')} className={`px-4 py-1.5 rounded-full text-sm font-semibold transition-colors ${postType === 'QA' ? 'bg-purple-100 text-purple-700 dark:bg-purple-900/40 dark:text-purple-400' : 'text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800'}`}>
+          <button
+            type="button"
+            onClick={() => setPostType('QA')}
+            className={`px-4 py-1.5 rounded-full text-sm font-semibold transition-colors ${postType === 'QA'
+              ? 'bg-purple-100 text-purple-700 dark:bg-purple-900/40 dark:text-purple-400'
+              : 'text-zinc-500 hover:bg-zinc-100 dark:text-zinc-400 dark:hover:bg-zinc-800'
+              }`}
+          >
             ❓ Hỏi đáp
           </button>
         </div>
 
         <div className="space-y-4">
           <input type="text" placeholder={postType === 'QA' ? "Câu hỏi của bạn là gì?" : "Tiêu đề bài viết..."} required value={title} onChange={(e) => setTitle(e.target.value)} className="w-full px-4 py-3 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 focus:ring-2 focus:ring-blue-500 outline-none" />
-          <textarea placeholder="Nội dung chi tiết..." required value={content} onChange={(e) => setContent(e.target.value)} className="w-full px-4 py-3 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 focus:ring-2 focus:ring-blue-500 outline-none h-24 resize-none" />
 
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <label className="flex items-center space-x-2 cursor-pointer text-sm text-zinc-600 dark:text-zinc-400 hover:text-zinc-900">
-              <input type="checkbox" checked={isAnonymous} onChange={(e) => setIsAnonymous(e.target.checked)} className="w-4 h-4 rounded" />
+          {/* TRÌNH SOẠN THẢO MARKDOWN */}
+          {/* Vùng chọn Media & Tài liệu nét đứt */}
+          <div className="rounded-2xl border border-dashed border-zinc-300 dark:border-zinc-700 p-4 text-center space-y-3">
+            <p className="text-xs text-zinc-500">Tài liệu đính kèm (tùy chọn)</p>
+            <label className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-zinc-100 hover:bg-zinc-200 dark:bg-zinc-800 dark:hover:bg-zinc-700 text-sm font-medium cursor-pointer transition-colors">
+              <Paperclip className="w-4 h-4" />
+              <span>Thêm ảnh hoặc tài liệu</span>
+              <input
+                type="file"
+                multiple
+                className="hidden"
+                onChange={(e) => {
+                  if (e.target.files) {
+                    setSelectedFiles((prev) => [...prev, ...Array.from(e.target.files!)]);
+                  }
+                }}
+              />
+            </label>
+
+            {selectedFiles.length > 0 && (
+              <div className="flex flex-wrap justify-center gap-2 pt-1">
+                {selectedFiles.map((file, idx) => (
+                  <div
+                    key={idx}
+                    className="flex items-center gap-2 bg-blue-50 dark:bg-blue-900/30 text-blue-700 dark:text-blue-400 px-3 py-1 rounded-full text-xs font-medium"
+                  >
+                    <FileText className="w-3 h-3" /> {file.name}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setSelectedFiles((prev) => prev.filter((_, i) => i !== idx))
+                      }
+                      className="hover:text-red-500"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Rich Text Editor kiểu Reddit */}
+          <RedditEditor
+            value={content}
+            onChange={setContent}
+            onUploadImage={handleUploadInlineImage}
+          />
+
+          {/* Hàng nút hành động dưới cùng */}
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+            <label className="flex items-center gap-2 cursor-pointer text-sm text-zinc-600 dark:text-zinc-400">
+              <input
+                type="checkbox"
+                checked={isAnonymous}
+                onChange={(e) => setIsAnonymous(e.target.checked)}
+                className="w-4 h-4 rounded accent-blue-600"
+              />
               <span>Đăng ẩn danh</span>
             </label>
-            <div className="flex items-center gap-4">
-              {message && <span className="text-sm text-blue-500 font-medium">{message}</span>}
-              <button type="submit" className="px-6 py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-medium rounded-xl">Đăng bài</button>
+
+            <div className="flex items-center gap-2">
+              {message && <span className="text-sm text-blue-500 mr-2">{message}</span>}
+              <button
+                type="button"
+                onClick={() => {
+                  localStorage.setItem("post_draft", JSON.stringify({ title, content, postType }));
+                  setMessage("Đã lưu nháp tạm trên trình duyệt!");
+                }}
+                className="px-5 py-2 rounded-full bg-zinc-200 hover:bg-zinc-300 dark:bg-zinc-800 dark:hover:bg-zinc-700 text-sm font-semibold transition-colors"
+              >
+                Lưu nháp
+              </button>
+              <button
+                type="submit"
+                disabled={isUploading}
+                className="px-6 py-2 rounded-full bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-sm font-semibold transition-colors"
+              >
+                {isUploading ? "Đang xử lý..." : "Đăng bài"}
+              </button>
             </div>
           </div>
         </div>
@@ -253,6 +397,13 @@ export default function Home() {
             const downvotes = countReaction(post.reactions, 'DOWNVOTE');
             const qaScore = upvotes - downvotes;
 
+            const imageDocs = (post.documents || []).filter((doc: any) =>
+              isImageFile(doc.fileName)
+            );
+            const otherDocs = (post.documents || []).filter(
+              (doc: any) => !isImageFile(doc.fileName)
+            );
+
             return (
               <div key={post.id} className="border border-zinc-200 dark:border-zinc-800 rounded-2xl bg-white dark:bg-zinc-900 overflow-hidden shadow-sm">
                 <div className="p-6">
@@ -270,7 +421,57 @@ export default function Home() {
                   </div>
 
                   <h3 className="text-xl font-bold mb-2 text-zinc-900 dark:text-white leading-snug">{post.title}</h3>
-                  <p className="text-zinc-600 dark:text-zinc-300 whitespace-pre-wrap leading-relaxed">{post.content}</p>
+                  {/* RENDER MARKDOWN */}
+                  <PostContent html={post.content} />
+                  {/* HIỂN THỊ ẢNH ĐÍNH KÈM */}
+                  {imageDocs.length > 0 && (
+                    <div
+                      className={`mt-4 gap-2 ${imageDocs.length === 1 ? "block" : "grid grid-cols-2"
+                        }`}
+                    >
+                      {imageDocs.map((doc: any, idx: number) => (
+                        <a
+                          key={doc.id}
+                          href={doc.url}
+                          target="_blank"
+                          rel="noreferrer"
+                          className={`block overflow-hidden rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-100 dark:bg-zinc-950 ${imageDocs.length === 3 && idx === 0 ? "col-span-2" : ""
+                            }`}
+                        >
+                          <img
+                            src={doc.url}
+                            alt={doc.fileName}
+                            loading="lazy"
+                            className={`w-full transition-opacity hover:opacity-95 ${imageDocs.length === 1
+                                ? "max-h-[500px] object-contain"
+                                : "h-64 object-cover"
+                              }`}
+                          />
+                        </a>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* HIỂN THỊ FILE TÀI LIỆU KHÁC (PDF, DOCX, ZIP...) */}
+                  {otherDocs.length > 0 && (
+                    <div className="flex flex-wrap gap-2 mt-4 pt-4 border-t border-dashed border-zinc-200 dark:border-zinc-800">
+                      {otherDocs.map((doc: any) => (
+                        <a
+                          key={doc.id}
+                          href={doc.url}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="flex items-center gap-2 bg-zinc-100 hover:bg-zinc-200 dark:bg-zinc-800 dark:hover:bg-zinc-700 text-zinc-700 dark:text-zinc-300 px-3 py-1.5 rounded-lg text-sm transition-colors shadow-sm"
+                        >
+                          <Paperclip className="w-4 h-4 text-blue-500" />
+                          <span className="truncate max-w-50">{doc.fileName}</span>
+                          <span className="text-xs opacity-50">
+                            ({(doc.size / 1024 / 1024).toFixed(2)} MB)
+                          </span>
+                        </a>
+                      ))}
+                    </div>
+                  )}
                 </div>
 
                 <div className="px-4 py-2 border-t border-zinc-200 dark:border-zinc-800 flex items-center justify-between flex-wrap gap-2">
@@ -369,3 +570,6 @@ export default function Home() {
     </div>
   );
 }
+
+const isImageFile = (fileName: string) =>
+  /\.(jpe?g|png|gif|webp|avif|bmp)$/i.test(fileName || "");
