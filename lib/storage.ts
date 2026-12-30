@@ -6,9 +6,11 @@ export interface UploadedFile {
   size: number;
 }
 
+export type UploadFolder = "post-docs" | "post-images" | "avatars";
+
 export async function uploadToAttachments(
   file: File,
-  folder: "post-docs" | "post-images"
+  folder: UploadFolder
 ): Promise<UploadedFile> {
   const fileExt = file.name.includes(".") ? file.name.split(".").pop() : "bin";
   const uniqueName = `${Date.now()}-${Math.random().toString(36).substring(2, 9)}.${fileExt}`;

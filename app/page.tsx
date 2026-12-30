@@ -16,7 +16,8 @@ import {
   Loader2,
   AlertCircle,
 } from "lucide-react";
-
+import Link from "next/link";
+import Avatar from "@/components/Avatar";
 import { useAuth } from "@/components/AuthProvider";
 import RedditEditor from "@/components/RedditEditor";
 import PostContent from "@/components/PostContent";
@@ -429,8 +430,8 @@ export default function Home() {
             type="button"
             onClick={() => setPostType("DISCUSSION")}
             className={`px-4 py-1.5 rounded-full text-sm font-semibold transition-colors ${postType === "DISCUSSION"
-                ? "bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-400"
-                : "text-zinc-500 hover:bg-zinc-100 dark:text-zinc-400 dark:hover:bg-zinc-800"
+              ? "bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-400"
+              : "text-zinc-500 hover:bg-zinc-100 dark:text-zinc-400 dark:hover:bg-zinc-800"
               }`}
           >
             ✏️ Bài viết
@@ -439,8 +440,8 @@ export default function Home() {
             type="button"
             onClick={() => setPostType("QA")}
             className={`px-4 py-1.5 rounded-full text-sm font-semibold transition-colors ${postType === "QA"
-                ? "bg-purple-100 text-purple-700 dark:bg-purple-900/40 dark:text-purple-400"
-                : "text-zinc-500 hover:bg-zinc-100 dark:text-zinc-400 dark:hover:bg-zinc-800"
+              ? "bg-purple-100 text-purple-700 dark:bg-purple-900/40 dark:text-purple-400"
+              : "text-zinc-500 hover:bg-zinc-100 dark:text-zinc-400 dark:hover:bg-zinc-800"
               }`}
           >
             ❓ Hỏi đáp
@@ -522,10 +523,10 @@ export default function Home() {
             {message && (
               <p
                 className={`text-sm text-right ${message.type === "error"
-                    ? "text-red-500"
-                    : message.type === "success"
-                      ? "text-green-600 dark:text-green-400"
-                      : "text-blue-500"
+                  ? "text-red-500"
+                  : message.type === "success"
+                    ? "text-green-600 dark:text-green-400"
+                    : "text-blue-500"
                   }`}
               >
                 {message.text}
@@ -585,8 +586,8 @@ export default function Home() {
             key={tab}
             onClick={() => setFilter(tab as any)}
             className={`px-4 py-2 font-semibold text-sm transition-colors border-b-2 ${filter === tab
-                ? "border-blue-600 text-blue-600 dark:border-blue-400 dark:text-blue-400"
-                : "border-transparent text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-300"
+              ? "border-blue-600 text-blue-600 dark:border-blue-400 dark:text-blue-400"
+              : "border-transparent text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-300"
               }`}
           >
             {tab === "ALL"
@@ -659,29 +660,52 @@ export default function Home() {
               >
                 <div className="p-6">
                   <div className="flex items-center space-x-3 mb-4">
-                    <div
-                      className={`w-10 h-10 rounded-full flex items-center justify-center font-bold text-white ${post.isAnonymous
-                          ? "bg-zinc-400 dark:bg-zinc-700"
-                          : "bg-linear-to-tr from-blue-500 to-purple-500"
-                        }`}
-                    >
-                      {post.isAnonymous
-                        ? "?"
-                        : post.author?.username?.charAt(0).toUpperCase()}
-                    </div>
-                    <div>
-                      <span className="block text-sm font-semibold text-zinc-900 dark:text-white">
-                        {post.author?.username}
-                        {post.type === "QA" && (
-                          <span className="ml-2 px-2 py-0.5 bg-purple-100 text-purple-700 dark:bg-purple-900/30 dark:text-purple-400 text-xs rounded-full">
-                            Q&A
+                    {!post.isAnonymous && post.author?.id && post.author.id !== "hidden" ? (
+                      <Link
+                        href={
+                          post.author.id === session.user.id
+                            ? "/profile"
+                            : `/users/${post.author.id}`
+                        }
+                        className="flex items-center space-x-3 group"
+                      >
+                        <Avatar
+                          username={post.author?.username}
+                          avatarUrl={post.author?.avatarUrl}
+                          size="md"
+                        />
+                        <div>
+                          <span className="inline-flex items-center text-sm font-semibold text-zinc-900 dark:text-white group-hover:text-blue-600 dark:group-hover:text-blue-400 transition-colors">
+                            {post.author?.username}
+                            {post.type === "QA" && (
+                              <span className="ml-2 px-2 py-0.5 bg-purple-100 text-purple-700 dark:bg-purple-900/30 dark:text-purple-400 text-xs rounded-full">
+                                Q&A
+                              </span>
+                            )}
                           </span>
-                        )}
-                      </span>
-                      <span className="block text-xs text-zinc-500">
-                        {new Date(post.createdAt).toLocaleDateString("vi-VN")}
-                      </span>
-                    </div>
+                          <span className="block text-xs text-zinc-500">
+                            {new Date(post.createdAt).toLocaleDateString("vi-VN")}
+                          </span>
+                        </div>
+                      </Link>
+                    ) : (
+                      <>
+                        <Avatar isAnonymous size="md" />
+                        <div>
+                          <span className="inline-flex items-center text-sm font-semibold text-zinc-900 dark:text-white">
+                            {post.author?.username}
+                            {post.type === "QA" && (
+                              <span className="ml-2 px-2 py-0.5 bg-purple-100 text-purple-700 dark:bg-purple-900/30 dark:text-purple-400 text-xs rounded-full">
+                                Q&A
+                              </span>
+                            )}
+                          </span>
+                          <span className="block text-xs text-zinc-500">
+                            {new Date(post.createdAt).toLocaleDateString("vi-VN")}
+                          </span>
+                        </div>
+                      </>
+                    )}
                   </div>
 
                   <h3 className="text-xl font-bold mb-2 text-zinc-900 dark:text-white leading-snug">
@@ -703,8 +727,8 @@ export default function Home() {
                           target="_blank"
                           rel="noreferrer"
                           className={`block overflow-hidden rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-100 dark:bg-zinc-950 ${imageDocs.length === 3 && idx === 0
-                              ? "col-span-2"
-                              : ""
+                            ? "col-span-2"
+                            : ""
                             }`}
                         >
                           <img
@@ -712,8 +736,8 @@ export default function Home() {
                             alt={doc.fileName}
                             loading="lazy"
                             className={`w-full transition-opacity hover:opacity-95 ${imageDocs.length === 1
-                                ? "max-h-[500px] object-contain"
-                                : "h-64 object-cover"
+                              ? "max-h-[500px] object-contain"
+                              : "h-64 object-cover"
                               }`}
                           />
                         </a>
@@ -765,8 +789,8 @@ export default function Home() {
                       <button
                         onClick={() => handleReact(post.id, "UPVOTE")}
                         className={`p-2 rounded-l-full hover:bg-zinc-200 dark:hover:bg-zinc-700 transition-colors ${hasReacted(post.reactions, "UPVOTE")
-                            ? "text-orange-500"
-                            : "text-zinc-500"
+                          ? "text-orange-500"
+                          : "text-zinc-500"
                           }`}
                       >
                         <ArrowBigUp
@@ -780,10 +804,10 @@ export default function Home() {
                       </button>
                       <span
                         className={`px-2 font-bold text-sm ${qaScore > 0
-                            ? "text-orange-500"
-                            : qaScore < 0
-                              ? "text-blue-500"
-                              : "text-zinc-600 dark:text-zinc-400"
+                          ? "text-orange-500"
+                          : qaScore < 0
+                            ? "text-blue-500"
+                            : "text-zinc-600 dark:text-zinc-400"
                           }`}
                       >
                         {qaScore}
@@ -791,8 +815,8 @@ export default function Home() {
                       <button
                         onClick={() => handleReact(post.id, "DOWNVOTE")}
                         className={`p-2 rounded-r-full hover:bg-zinc-200 dark:hover:bg-zinc-700 transition-colors ${hasReacted(post.reactions, "DOWNVOTE")
-                            ? "text-blue-500"
-                            : "text-zinc-500"
+                          ? "text-blue-500"
+                          : "text-zinc-500"
                           }`}
                       >
                         <ArrowBigDown
@@ -810,8 +834,8 @@ export default function Home() {
                       <button
                         onClick={() => handleReact(post.id, "LIKE")}
                         className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium transition-colors ${hasReacted(post.reactions, "LIKE")
-                            ? "text-blue-600 bg-blue-50 dark:bg-blue-900/20"
-                            : "text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+                          ? "text-blue-600 bg-blue-50 dark:bg-blue-900/20"
+                          : "text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800"
                           }`}
                       >
                         <ThumbsUp className="w-4 h-4" />{" "}
@@ -825,8 +849,8 @@ export default function Home() {
                       <button
                         onClick={() => handleReact(post.id, "INSIGHTFUL")}
                         className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium transition-colors ${hasReacted(post.reactions, "INSIGHTFUL")
-                            ? "text-yellow-600 bg-yellow-50 dark:bg-yellow-900/20"
-                            : "text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+                          ? "text-yellow-600 bg-yellow-50 dark:bg-yellow-900/20"
+                          : "text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800"
                           }`}
                       >
                         <Lightbulb className="w-4 h-4" />{" "}
@@ -840,8 +864,8 @@ export default function Home() {
                       <button
                         onClick={() => handleReact(post.id, "CELEBRATE")}
                         className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium transition-colors ${hasReacted(post.reactions, "CELEBRATE")
-                            ? "text-green-600 bg-green-50 dark:bg-green-900/20"
-                            : "text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+                          ? "text-green-600 bg-green-50 dark:bg-green-900/20"
+                          : "text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800"
                           }`}
                       >
                         <PartyPopper className="w-4 h-4" />{" "}
@@ -855,8 +879,8 @@ export default function Home() {
                       <button
                         onClick={() => handleReact(post.id, "FUNNY")}
                         className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium transition-colors ${hasReacted(post.reactions, "FUNNY")
-                            ? "text-purple-600 bg-purple-50 dark:bg-purple-900/20"
-                            : "text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+                          ? "text-purple-600 bg-purple-50 dark:bg-purple-900/20"
+                          : "text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800"
                           }`}
                       >
                         <Smile className="w-4 h-4" />{" "}
@@ -897,40 +921,55 @@ export default function Home() {
                       ) : (
                         comments.map((comment) => (
                           <div key={comment.id} className="flex space-x-3">
-                            <div
-                              className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold text-white shrink-0 mt-1 ${comment.isAnonymous
-                                  ? "bg-zinc-400"
-                                  : "bg-linear-to-tr from-blue-500 to-purple-500"
-                                }`}
-                            >
-                              {comment.isAnonymous
-                                ? "?"
-                                : comment.author?.username
-                                  ?.charAt(0)
-                                  .toUpperCase()}
-                            </div>
+                            {!comment.isAnonymous &&
+                              comment.author?.id &&
+                              comment.author.id !== "hidden" ? (
+                              <Link
+                                href={
+                                  comment.author.id === session.user.id
+                                    ? "/profile"
+                                    : `/users/${comment.author.id}`
+                                }
+                                className="mt-1 shrink-0"
+                              >
+                                <Avatar
+                                  username={comment.author?.username}
+                                  avatarUrl={comment.author?.avatarUrl}
+                                  size="sm"
+                                />
+                              </Link>
+                            ) : (
+                              <Avatar isAnonymous size="sm" className="mt-1" />
+                            )}
+
                             <div className="flex-1 bg-white dark:bg-zinc-900 p-3 rounded-2xl border border-zinc-200 dark:border-zinc-800">
                               <div className="flex items-baseline justify-between mb-1">
-                                <span
-                                  className={`text-sm font-semibold ${comment.isAnonymous
-                                      ? "text-zinc-500"
-                                      : "text-zinc-900 dark:text-zinc-100"
-                                    }`}
-                                >
-                                  {comment.author?.username}
-                                </span>
+                                {!comment.isAnonymous &&
+                                  comment.author?.id &&
+                                  comment.author.id !== "hidden" ? (
+                                  <Link
+                                    href={
+                                      comment.author.id === session.user.id
+                                        ? "/profile"
+                                        : `/users/${comment.author.id}`
+                                    }
+                                    className="text-sm font-semibold text-zinc-900 dark:text-zinc-100 hover:text-blue-600 dark:hover:text-blue-400 transition-colors"
+                                  >
+                                    {comment.author?.username}
+                                  </Link>
+                                ) : (
+                                  <span className="text-sm font-semibold text-zinc-500">
+                                    {comment.author?.username}
+                                  </span>
+                                )}
                                 <span className="text-[10px] text-zinc-400">
-                                  {new Date(
-                                    comment.createdAt
-                                  ).toLocaleTimeString("vi-VN", {
+                                  {new Date(comment.createdAt).toLocaleTimeString("vi-VN", {
                                     hour: "2-digit",
                                     minute: "2-digit",
                                   })}
                                 </span>
                               </div>
-                              <p className="text-sm text-zinc-700 dark:text-zinc-300">
-                                {comment.content}
-                              </p>
+                              <p className="text-sm text-zinc-700 dark:text-zinc-300">{comment.content}</p>
                             </div>
                           </div>
                         ))
