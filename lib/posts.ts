@@ -1,0 +1,72 @@
+export interface PostAuthor {
+  id: string;
+  username: string;
+  avatarUrl?: string | null;
+  role: string;
+}
+
+export interface PostDocument {
+  id: string;
+  url: string;
+  fileName: string;
+  size: number;
+}
+
+export interface PostReaction {
+  id: string;
+  userId: string;
+  postId: string;
+  type: string;
+}
+
+export interface PostTag {
+  id: string;
+  name: string;
+}
+
+export interface PostItem {
+  id: string;
+  type: "DISCUSSION" | "QA";
+  title: string;
+  content: string;
+  isAnonymous: boolean;
+  isOwner: boolean;
+  author: PostAuthor;
+  documents: PostDocument[];
+  reactions: PostReaction[];
+  tags: PostTag[];
+  _count: { comments: number };
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CommentItem {
+  id: string;
+  content: string;
+  isAnonymous: boolean;
+  isOwner: boolean;
+  postId: string;
+  author: PostAuthor;
+  createdAt: string;
+}
+
+export const isImageFile = (fileName: string) =>
+  /\.(jpe?g|png|gif|webp|avif|bmp)$/i.test(fileName || "");
+
+export const hasContentOrDocs = (html: string, docsCount: number) => {
+  const plain = html.replace(/<[^>]*>/g, "").trim();
+  const hasInlineImage = /<img\b/i.test(html);
+  return plain.length > 0 || hasInlineImage || docsCount > 0;
+};
+
+export const isPostEdited = (post: Pick<PostItem, "createdAt" | "updatedAt">) =>
+  new Date(post.updatedAt).getTime() - new Date(post.createdAt).getTime() > 1000;
+
+export const countReaction = (reactions: PostReaction[], type: string) =>
+  reactions.filter((r) => r.type === type).length;
+
+export const hasReacted = (
+  reactions: PostReaction[],
+  type: string,
+  userId?: string
+) => Boolean(userId && reactions.some((r) => r.type === type && r.userId === userId));

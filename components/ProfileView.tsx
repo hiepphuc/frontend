@@ -20,6 +20,7 @@ import {
 import Avatar from "@/components/Avatar";
 import TagBadge from "@/components/TagBadge";
 import { safeExternalUrl, UserProfile } from "@/lib/profile";
+import Link from "next/link";
 
 function PostTextPreview({ html }: { html: string }) {
   const [text, setText] = useState("");
@@ -236,8 +237,8 @@ export default function ProfileView({
                     <div className="flex items-center gap-2">
                       <span
                         className={`px-2 py-0.5 text-[11px] font-semibold rounded-full ${post.type === "QA"
-                            ? "bg-purple-100 text-purple-700 dark:bg-purple-900/30 dark:text-purple-400"
-                            : "bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-400"
+                          ? "bg-purple-100 text-purple-700 dark:bg-purple-900/30 dark:text-purple-400"
+                          : "bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-400"
                           }`}
                       >
                         {post.type === "QA" ? "Hỏi đáp" : "Bài viết"}
@@ -259,11 +260,12 @@ export default function ProfileView({
                     </div>
                   </div>
 
-                  <h3 className="font-bold text-zinc-900 dark:text-zinc-100">
-                    {post.title}
-                  </h3>
-
-                  <PostTextPreview html={post.content} />
+                  <Link href={`/posts/${post.id}`} className="block group space-y-1.5">
+                    <h3 className="font-bold text-zinc-900 dark:text-zinc-100 group-hover:text-blue-600 dark:group-hover:text-blue-400 transition-colors">
+                      {post.title}
+                    </h3>
+                    <PostTextPreview html={post.content} />
+                  </Link>
 
                   {post.tags?.length > 0 && (
                     <div className="flex flex-wrap gap-1.5 pt-1">

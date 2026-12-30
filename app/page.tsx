@@ -1,39 +1,37 @@
 "use client";
 
-import { useState, useEffect, useRef } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import {
-  MessageCircle,
-  Send,
-  Paperclip,
-  FileText,
-  X,
-  ThumbsUp,
-  Lightbulb,
-  PartyPopper,
-  Smile,
-  ArrowBigUp,
-  ArrowBigDown,
-  Loader2,
   AlertCircle,
+  CheckCircle2,
+  FileText,
+  Loader2,
+  Paperclip,
+  X,
 } from "lucide-react";
-import Link from "next/link";
-import Avatar from "@/components/Avatar";
+
 import { useAuth } from "@/components/AuthProvider";
 import RedditEditor from "@/components/RedditEditor";
-import PostContent from "@/components/PostContent";
 import TagInput from "@/components/TagInput";
 import TagBadge from "@/components/TagBadge";
+import PostCard from "@/components/PostCard";
+import EditPostModal from "@/components/EditPostModal";
+import ConfirmDeleteModal from "@/components/ConfirmDeleteModal";
 import { uploadToAttachments } from "@/lib/storage";
 import { apiFetch, ApiError, getErrorMessage } from "@/lib/api";
+import { hasContentOrDocs, PostItem } from "@/lib/posts";
 import { TagItem } from "@/lib/tags";
 
-const isImageFile = (fileName: string) =>
-  /\.(jpe?g|png|gif|webp|avif|bmp)$/i.test(fileName || "");
-
 type StatusMsg = { text: string; type: "info" | "success" | "error" } | null;
+type Toast = { text: string; type: "success" | "error" } | null;
 
-export default function Home() {
+function HomeFeed() {
   const { session } = useAuth();
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const selectedTag = searchParams.get("tag") || null;
+
   const currentUserId = session?.user?.id;
   const tokenRef = useRef<string | undefined>(undefined);
 
@@ -41,7 +39,7 @@ export default function Home() {
     tokenRef.current = session?.access_token;
   }, [session?.access_token]);
 
-  const [allPosts, setAllPosts] = useState<any[]>([]);
+  const [allPosts, setAllPosts] = useState<PostItem[]>([]);
 
   const [title, setTitle] = useState("");
   const [content, setContent] = useState("");
@@ -50,7 +48,6 @@ export default function Home() {
   const [postType, setPostType] = useState<"DISCUSSION" | "QA">("DISCUSSION");
   const [filter, setFilter] = useState<"ALL" | "DISCUSSION" | "QA">("ALL");
 
-  const [selectedTag, setSelectedTag] = useState<string | null>(null);
   const [popularTags, setPopularTags] = useState<TagItem[]>([]);
 
   const [page, setPage] = useState(1);
@@ -59,23 +56,21 @@ export default function Home() {
   const observerTarget = useRef<HTMLDivElement>(null);
 
   const [message, setMessage] = useState<StatusMsg>(null);
-  const [toastError, setToastError] = useState<string | null>(null);
-
-  const [activePostId, setActivePostId] = useState<string | null>(null);
-  const [comments, setComments] = useState<any[]>([]);
-  const [loadingComments, setLoadingComments] = useState(false);
-  const [commentContent, setCommentContent] = useState("");
-  const [commentError, setCommentError] = useState<string | null>(null);
-  const [isCommentAnon, setIsCommentAnon] = useState(false);
+  const [toast, setToast] = useState<Toast>(null);
 
   const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
   const [isUploading, setIsUploading] = useState(false);
 
-  const showToastError = (text: string) => {
-    setToastError(text);
+  const [editingPost, setEditingPost] = useState<PostItem | null>(null);
+  const [deletingPost, setDeletingPost] = useState<PostItem | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+
+  const showToast = (text: string, type: "success" | "error") => {
+    setToast({ text, type });
     setTimeout(() => {
-      setToastError((curr) => (curr === text ? null : curr));
-    }, 4000);
+      setToast((curr) => (curr?.text === text ? null : curr));
+    }, 3500);
   };
 
   // Khôi phục bản nháp
@@ -124,24 +119,24 @@ export default function Home() {
 
       const res = await apiFetch(`/posts?${params.toString()}`, {}, token);
       if (!res.ok) {
-        showToastError(
-          await getErrorMessage(res, "Không thể tải bảng tin. Vui lòng thử lại.")
+        showToast(
+          await getErrorMessage(res, "Không thể tải bảng tin. Vui lòng thử lại."),
+          "error"
         );
         return;
       }
 
-      const data = await res.json();
+      const data: PostItem[] = await res.json();
       if (data.length < 5) setHasMore(false);
       setAllPosts((prev) => (isReset ? data : [...prev, ...data]));
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) return;
-      showToastError("Mất kết nối tới máy chủ. Vui lòng thử lại.");
+      showToast("Mất kết nối tới máy chủ. Vui lòng thử lại.", "error");
     } finally {
       setIsFetching(false);
     }
   };
 
-  // Tải lại bảng tin khi đổi tài khoản, loại bài hoặc thẻ (không reset khi chỉ refresh token ngầm)
   useEffect(() => {
     const token = tokenRef.current;
     if (!currentUserId || !token) return;
@@ -156,7 +151,6 @@ export default function Home() {
     loadPopularTags(token);
   }, [currentUserId]);
 
-  // Cuộn vô hạn
   useEffect(() => {
     const observer = new IntersectionObserver(
       (entries) => {
@@ -179,13 +173,18 @@ export default function Home() {
 
   if (!session) return null;
 
+  const setTagInUrl = (tagName: string | null) => {
+    const nextUrl = tagName ? `/?tag=${encodeURIComponent(tagName)}` : "/";
+    router.replace(nextUrl, { scroll: false });
+  };
+
   const handleToggleTag = (tagName: string) => {
-    setSelectedTag((prev) => (prev === tagName ? null : tagName));
+    setTagInUrl(selectedTag === tagName ? null : tagName);
   };
 
   const handleCreatePost = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!content.trim() && selectedFiles.length === 0) {
+    if (!hasContentOrDocs(content, selectedFiles.length)) {
       setMessage({
         text: "Vui lòng nhập nội dung hoặc đính kèm file!",
         type: "error",
@@ -250,7 +249,7 @@ export default function Home() {
       localStorage.removeItem("post_draft");
 
       if (selectedTag && !submittedTags.includes(selectedTag)) {
-        setSelectedTag(null);
+        setTagInUrl(null);
       } else {
         setPage(1);
         setHasMore(true);
@@ -277,7 +276,7 @@ export default function Home() {
       currentPosts.map((post) => {
         if (post.id !== postId) return post;
         const existingReactionIndex = post.reactions.findIndex(
-          (r: any) => r.userId === userId
+          (r) => r.userId === userId
         );
         const newReactions = [...post.reactions];
 
@@ -299,7 +298,7 @@ export default function Home() {
 
     try {
       const res = await apiFetch(
-        `/posts/${postId}/react`,
+        `/posts/${encodeURIComponent(postId)}/react`,
         {
           method: "POST",
           body: JSON.stringify({ type: reactionType }),
@@ -308,101 +307,58 @@ export default function Home() {
       );
       if (!res.ok) {
         setAllPosts(previousPosts);
-        showToastError(
-          await getErrorMessage(res, "Không thể gửi tương tác. Vui lòng thử lại.")
+        showToast(
+          await getErrorMessage(res, "Không thể gửi tương tác. Vui lòng thử lại."),
+          "error"
         );
       }
     } catch (err) {
       setAllPosts(previousPosts);
       if (err instanceof ApiError && err.status === 401) return;
-      showToastError("Mất kết nối khi gửi tương tác. Vui lòng thử lại.");
+      showToast("Mất kết nối khi gửi tương tác. Vui lòng thử lại.", "error");
     }
   };
 
-  const countReaction = (reactions: any[], type: string) =>
-    reactions.filter((r) => r.type === type).length;
-  const hasReacted = (reactions: any[], type: string) =>
-    reactions.some((r) => r.type === type && r.userId === session.user.id);
+  const handlePostSaved = (updated: PostItem) => {
+    setEditingPost(null);
+    setAllPosts((prev) => {
+      const matchesFilter = filter === "ALL" || updated.type === filter;
+      const matchesTag =
+        !selectedTag || updated.tags.some((t) => t.name === selectedTag);
 
-  const toggleComments = async (postId: string) => {
-    setCommentError(null);
-    if (activePostId === postId) {
-      setActivePostId(null);
-      return;
-    }
-    setActivePostId(postId);
-    setComments([]);
-    setLoadingComments(true);
+      if (!matchesFilter || !matchesTag) {
+        return prev.filter((p) => p.id !== updated.id);
+      }
+      return prev.map((p) => (p.id === updated.id ? updated : p));
+    });
+    loadPopularTags(session.access_token);
+    showToast("Đã cập nhật bài viết!", "success");
+  };
 
+  const handleConfirmDelete = async () => {
+    if (!deletingPost) return;
+    setDeleting(true);
+    setDeleteError(null);
     try {
       const res = await apiFetch(
-        `/comments?postId=${encodeURIComponent(postId)}`,
-        {},
+        `/posts/${encodeURIComponent(deletingPost.id)}`,
+        { method: "DELETE" },
         session.access_token
       );
       if (!res.ok) {
-        setCommentError(await getErrorMessage(res, "Không thể tải bình luận."));
+        setDeleteError(await getErrorMessage(res, "Không thể xóa bài viết."));
         return;
       }
-      setComments(await res.json());
+
+      setAllPosts((prev) => prev.filter((p) => p.id !== deletingPost.id));
+      setDeletingPost(null);
+      loadPopularTags(session.access_token);
+      showToast("Đã xóa bài viết.", "success");
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) return;
-      setCommentError("Mất kết nối khi tải bình luận.");
+      setDeleteError("Mất kết nối khi xóa bài viết.");
     } finally {
-      setLoadingComments(false);
-    }
-  };
-
-  const handleCreateComment = async (e: React.FormEvent, postId: string) => {
-    e.preventDefault();
-    if (!commentContent.trim()) return;
-    setCommentError(null);
-
-    try {
-      const res = await apiFetch(
-        "/comments",
-        {
-          method: "POST",
-          body: JSON.stringify({
-            content: commentContent,
-            postId,
-            isAnonymous: isCommentAnon,
-          }),
-        },
-        session.access_token
-      );
-
-      if (!res.ok) {
-        setCommentError(await getErrorMessage(res, "Không thể gửi bình luận."));
-        return;
-      }
-
-      setCommentContent("");
-      setIsCommentAnon(false);
-
-      // Cập nhật bộ đếm bình luận trên bài viết
-      setAllPosts((prev) =>
-        prev.map((p) =>
-          p.id === postId
-            ? {
-              ...p,
-              _count: { ...p._count, comments: (p._count?.comments || 0) + 1 },
-            }
-            : p
-        )
-      );
-
-      const refreshRes = await apiFetch(
-        `/comments?postId=${encodeURIComponent(postId)}`,
-        {},
-        session.access_token
-      );
-      if (refreshRes.ok) {
-        setComments(await refreshRes.json());
-      }
-    } catch (err) {
-      if (err instanceof ApiError && err.status === 401) return;
-      setCommentError("Mất kết nối khi gửi bình luận.");
+      setDeleting(false);
     }
   };
 
@@ -430,8 +386,8 @@ export default function Home() {
             type="button"
             onClick={() => setPostType("DISCUSSION")}
             className={`px-4 py-1.5 rounded-full text-sm font-semibold transition-colors ${postType === "DISCUSSION"
-              ? "bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-400"
-              : "text-zinc-500 hover:bg-zinc-100 dark:text-zinc-400 dark:hover:bg-zinc-800"
+                ? "bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-400"
+                : "text-zinc-500 hover:bg-zinc-100 dark:text-zinc-400 dark:hover:bg-zinc-800"
               }`}
           >
             ✏️ Bài viết
@@ -440,8 +396,8 @@ export default function Home() {
             type="button"
             onClick={() => setPostType("QA")}
             className={`px-4 py-1.5 rounded-full text-sm font-semibold transition-colors ${postType === "QA"
-              ? "bg-purple-100 text-purple-700 dark:bg-purple-900/40 dark:text-purple-400"
-              : "text-zinc-500 hover:bg-zinc-100 dark:text-zinc-400 dark:hover:bg-zinc-800"
+                ? "bg-purple-100 text-purple-700 dark:bg-purple-900/40 dark:text-purple-400"
+                : "text-zinc-500 hover:bg-zinc-100 dark:text-zinc-400 dark:hover:bg-zinc-800"
               }`}
           >
             ❓ Hỏi đáp
@@ -455,6 +411,7 @@ export default function Home() {
               postType === "QA" ? "Câu hỏi của bạn là gì?" : "Tiêu đề bài viết..."
             }
             required
+            maxLength={300}
             value={title}
             onChange={(e) => setTitle(e.target.value)}
             className="w-full px-4 py-3 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 focus:ring-2 focus:ring-blue-500 outline-none"
@@ -482,6 +439,7 @@ export default function Home() {
                       ...Array.from(e.target.files!),
                     ]);
                   }
+                  e.target.value = "";
                 }}
               />
             </label>
@@ -511,22 +469,20 @@ export default function Home() {
             )}
           </div>
 
-          {/* Rich Text Editor kiểu Reddit */}
           <RedditEditor
             value={content}
             onChange={setContent}
             onUploadImage={handleUploadInlineImage}
           />
 
-          {/* Hàng thông báo & nút hành động dưới cùng */}
           <div className="space-y-2 pt-1">
             {message && (
               <p
                 className={`text-sm text-right ${message.type === "error"
-                  ? "text-red-500"
-                  : message.type === "success"
-                    ? "text-green-600 dark:text-green-400"
-                    : "text-blue-500"
+                    ? "text-red-500"
+                    : message.type === "success"
+                      ? "text-green-600 dark:text-green-400"
+                      : "text-blue-500"
                   }`}
               >
                 {message.text}
@@ -586,8 +542,8 @@ export default function Home() {
             key={tab}
             onClick={() => setFilter(tab as any)}
             className={`px-4 py-2 font-semibold text-sm transition-colors border-b-2 ${filter === tab
-              ? "border-blue-600 text-blue-600 dark:border-blue-400 dark:text-blue-400"
-              : "border-transparent text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-300"
+                ? "border-blue-600 text-blue-600 dark:border-blue-400 dark:text-blue-400"
+                : "border-transparent text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-300"
               }`}
           >
             {tab === "ALL"
@@ -623,7 +579,7 @@ export default function Home() {
               <TagBadge name={selectedTag} active onClick={handleToggleTag} />
               <button
                 type="button"
-                onClick={() => setSelectedTag(null)}
+                onClick={() => setTagInUrl(null)}
                 className="text-xs text-blue-600 dark:text-blue-400 hover:underline ml-1"
               >
                 Xóa bộ lọc
@@ -641,383 +597,38 @@ export default function Home() {
               : "Chưa có bài viết nào."}
           </div>
         ) : (
-          allPosts.map((post) => {
-            const upvotes = countReaction(post.reactions, "UPVOTE");
-            const downvotes = countReaction(post.reactions, "DOWNVOTE");
-            const qaScore = upvotes - downvotes;
-
-            const imageDocs = (post.documents || []).filter((doc: any) =>
-              isImageFile(doc.fileName)
-            );
-            const otherDocs = (post.documents || []).filter(
-              (doc: any) => !isImageFile(doc.fileName)
-            );
-
-            return (
-              <div
-                key={post.id}
-                className="border border-zinc-200 dark:border-zinc-800 rounded-2xl bg-white dark:bg-zinc-900 overflow-hidden shadow-sm"
-              >
-                <div className="p-6">
-                  <div className="flex items-center space-x-3 mb-4">
-                    {!post.isAnonymous && post.author?.id && post.author.id !== "hidden" ? (
-                      <Link
-                        href={
-                          post.author.id === session.user.id
-                            ? "/profile"
-                            : `/users/${post.author.id}`
-                        }
-                        className="flex items-center space-x-3 group"
-                      >
-                        <Avatar
-                          username={post.author?.username}
-                          avatarUrl={post.author?.avatarUrl}
-                          size="md"
-                        />
-                        <div>
-                          <span className="inline-flex items-center text-sm font-semibold text-zinc-900 dark:text-white group-hover:text-blue-600 dark:group-hover:text-blue-400 transition-colors">
-                            {post.author?.username}
-                            {post.type === "QA" && (
-                              <span className="ml-2 px-2 py-0.5 bg-purple-100 text-purple-700 dark:bg-purple-900/30 dark:text-purple-400 text-xs rounded-full">
-                                Q&A
-                              </span>
-                            )}
-                          </span>
-                          <span className="block text-xs text-zinc-500">
-                            {new Date(post.createdAt).toLocaleDateString("vi-VN")}
-                          </span>
-                        </div>
-                      </Link>
-                    ) : (
-                      <>
-                        <Avatar isAnonymous size="md" />
-                        <div>
-                          <span className="inline-flex items-center text-sm font-semibold text-zinc-900 dark:text-white">
-                            {post.author?.username}
-                            {post.type === "QA" && (
-                              <span className="ml-2 px-2 py-0.5 bg-purple-100 text-purple-700 dark:bg-purple-900/30 dark:text-purple-400 text-xs rounded-full">
-                                Q&A
-                              </span>
-                            )}
-                          </span>
-                          <span className="block text-xs text-zinc-500">
-                            {new Date(post.createdAt).toLocaleDateString("vi-VN")}
-                          </span>
-                        </div>
-                      </>
-                    )}
-                  </div>
-
-                  <h3 className="text-xl font-bold mb-2 text-zinc-900 dark:text-white leading-snug">
-                    {post.title}
-                  </h3>
-
-                  <PostContent html={post.content} />
-
-                  {/* HIỂN THỊ ẢNH ĐÍNH KÈM */}
-                  {imageDocs.length > 0 && (
-                    <div
-                      className={`mt-4 gap-2 ${imageDocs.length === 1 ? "block" : "grid grid-cols-2"
-                        }`}
-                    >
-                      {imageDocs.map((doc: any, idx: number) => (
-                        <a
-                          key={doc.id}
-                          href={doc.url}
-                          target="_blank"
-                          rel="noreferrer"
-                          className={`block overflow-hidden rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-100 dark:bg-zinc-950 ${imageDocs.length === 3 && idx === 0
-                            ? "col-span-2"
-                            : ""
-                            }`}
-                        >
-                          <img
-                            src={doc.url}
-                            alt={doc.fileName}
-                            loading="lazy"
-                            className={`w-full transition-opacity hover:opacity-95 ${imageDocs.length === 1
-                              ? "max-h-[500px] object-contain"
-                              : "h-64 object-cover"
-                              }`}
-                          />
-                        </a>
-                      ))}
-                    </div>
-                  )}
-
-                  {/* HIỂN THỊ FILE TÀI LIỆU KHÁC */}
-                  {otherDocs.length > 0 && (
-                    <div className="flex flex-wrap gap-2 mt-4 pt-4 border-t border-dashed border-zinc-200 dark:border-zinc-800">
-                      {otherDocs.map((doc: any) => (
-                        <a
-                          key={doc.id}
-                          href={doc.url}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="flex items-center gap-2 bg-zinc-100 hover:bg-zinc-200 dark:bg-zinc-800 dark:hover:bg-zinc-700 text-zinc-700 dark:text-zinc-300 px-3 py-1.5 rounded-lg text-sm transition-colors shadow-sm"
-                        >
-                          <Paperclip className="w-4 h-4 text-blue-500" />
-                          <span className="truncate max-w-50">
-                            {doc.fileName}
-                          </span>
-                          <span className="text-xs opacity-50">
-                            ({(doc.size / 1024 / 1024).toFixed(2)} MB)
-                          </span>
-                        </a>
-                      ))}
-                    </div>
-                  )}
-
-                  {/* HIỂN THỊ THẺ KIỂU STACKOVERFLOW */}
-                  {post.tags && post.tags.length > 0 && (
-                    <div className="flex flex-wrap gap-1.5 mt-4">
-                      {post.tags.map((tag: { id: string; name: string }) => (
-                        <TagBadge
-                          key={tag.id}
-                          name={tag.name}
-                          active={selectedTag === tag.name}
-                          onClick={handleToggleTag}
-                        />
-                      ))}
-                    </div>
-                  )}
-                </div>
-
-                <div className="px-4 py-2 border-t border-zinc-200 dark:border-zinc-800 flex items-center justify-between flex-wrap gap-2">
-                  {post.type === "QA" ? (
-                    <div className="flex items-center bg-zinc-100 dark:bg-zinc-800 rounded-full">
-                      <button
-                        onClick={() => handleReact(post.id, "UPVOTE")}
-                        className={`p-2 rounded-l-full hover:bg-zinc-200 dark:hover:bg-zinc-700 transition-colors ${hasReacted(post.reactions, "UPVOTE")
-                          ? "text-orange-500"
-                          : "text-zinc-500"
-                          }`}
-                      >
-                        <ArrowBigUp
-                          className="w-5 h-5"
-                          fill={
-                            hasReacted(post.reactions, "UPVOTE")
-                              ? "currentColor"
-                              : "none"
-                          }
-                        />
-                      </button>
-                      <span
-                        className={`px-2 font-bold text-sm ${qaScore > 0
-                          ? "text-orange-500"
-                          : qaScore < 0
-                            ? "text-blue-500"
-                            : "text-zinc-600 dark:text-zinc-400"
-                          }`}
-                      >
-                        {qaScore}
-                      </span>
-                      <button
-                        onClick={() => handleReact(post.id, "DOWNVOTE")}
-                        className={`p-2 rounded-r-full hover:bg-zinc-200 dark:hover:bg-zinc-700 transition-colors ${hasReacted(post.reactions, "DOWNVOTE")
-                          ? "text-blue-500"
-                          : "text-zinc-500"
-                          }`}
-                      >
-                        <ArrowBigDown
-                          className="w-5 h-5"
-                          fill={
-                            hasReacted(post.reactions, "DOWNVOTE")
-                              ? "currentColor"
-                              : "none"
-                          }
-                        />
-                      </button>
-                    </div>
-                  ) : (
-                    <div className="flex items-center gap-1 sm:gap-2">
-                      <button
-                        onClick={() => handleReact(post.id, "LIKE")}
-                        className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium transition-colors ${hasReacted(post.reactions, "LIKE")
-                          ? "text-blue-600 bg-blue-50 dark:bg-blue-900/20"
-                          : "text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800"
-                          }`}
-                      >
-                        <ThumbsUp className="w-4 h-4" />{" "}
-                        <span className="hidden sm:inline">Thích</span>{" "}
-                        {countReaction(post.reactions, "LIKE") > 0 && (
-                          <span className="ml-1 opacity-70">
-                            ({countReaction(post.reactions, "LIKE")})
-                          </span>
-                        )}
-                      </button>
-                      <button
-                        onClick={() => handleReact(post.id, "INSIGHTFUL")}
-                        className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium transition-colors ${hasReacted(post.reactions, "INSIGHTFUL")
-                          ? "text-yellow-600 bg-yellow-50 dark:bg-yellow-900/20"
-                          : "text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800"
-                          }`}
-                      >
-                        <Lightbulb className="w-4 h-4" />{" "}
-                        <span className="hidden sm:inline">Sáng giá</span>{" "}
-                        {countReaction(post.reactions, "INSIGHTFUL") > 0 && (
-                          <span className="ml-1 opacity-70">
-                            ({countReaction(post.reactions, "INSIGHTFUL")})
-                          </span>
-                        )}
-                      </button>
-                      <button
-                        onClick={() => handleReact(post.id, "CELEBRATE")}
-                        className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium transition-colors ${hasReacted(post.reactions, "CELEBRATE")
-                          ? "text-green-600 bg-green-50 dark:bg-green-900/20"
-                          : "text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800"
-                          }`}
-                      >
-                        <PartyPopper className="w-4 h-4" />{" "}
-                        <span className="hidden sm:inline">Chúc mừng</span>{" "}
-                        {countReaction(post.reactions, "CELEBRATE") > 0 && (
-                          <span className="ml-1 opacity-70">
-                            ({countReaction(post.reactions, "CELEBRATE")})
-                          </span>
-                        )}
-                      </button>
-                      <button
-                        onClick={() => handleReact(post.id, "FUNNY")}
-                        className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium transition-colors ${hasReacted(post.reactions, "FUNNY")
-                          ? "text-purple-600 bg-purple-50 dark:bg-purple-900/20"
-                          : "text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800"
-                          }`}
-                      >
-                        <Smile className="w-4 h-4" />{" "}
-                        <span className="hidden sm:inline">Hài hước</span>{" "}
-                        {countReaction(post.reactions, "FUNNY") > 0 && (
-                          <span className="ml-1 opacity-70">
-                            ({countReaction(post.reactions, "FUNNY")})
-                          </span>
-                        )}
-                      </button>
-                    </div>
-                  )}
-
-                  <button
-                    onClick={() => toggleComments(post.id)}
-                    className="flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium text-zinc-500 hover:text-blue-600 transition-colors ml-auto"
-                  >
-                    <MessageCircle className="w-4 h-4" />
-                    <span className="hidden sm:inline">
-                      Bình luận{" "}
-                      {post._count?.comments > 0 &&
-                        `(${post._count.comments})`}
-                    </span>
-                  </button>
-                </div>
-
-                {activePostId === post.id && (
-                  <div className="px-6 py-4 bg-zinc-50 dark:bg-zinc-950 border-t border-zinc-200 dark:border-zinc-800">
-                    <div className="space-y-4 mb-6">
-                      {loadingComments ? (
-                        <div className="flex justify-center py-2">
-                          <Loader2 className="w-5 h-5 animate-spin text-blue-500" />
-                        </div>
-                      ) : comments.length === 0 && !commentError ? (
-                        <p className="text-sm text-center text-zinc-500 italic">
-                          Chưa có bình luận nào. Hãy là người đầu tiên!
-                        </p>
-                      ) : (
-                        comments.map((comment) => (
-                          <div key={comment.id} className="flex space-x-3">
-                            {!comment.isAnonymous &&
-                              comment.author?.id &&
-                              comment.author.id !== "hidden" ? (
-                              <Link
-                                href={
-                                  comment.author.id === session.user.id
-                                    ? "/profile"
-                                    : `/users/${comment.author.id}`
-                                }
-                                className="mt-1 shrink-0"
-                              >
-                                <Avatar
-                                  username={comment.author?.username}
-                                  avatarUrl={comment.author?.avatarUrl}
-                                  size="sm"
-                                />
-                              </Link>
-                            ) : (
-                              <Avatar isAnonymous size="sm" className="mt-1" />
-                            )}
-
-                            <div className="flex-1 bg-white dark:bg-zinc-900 p-3 rounded-2xl border border-zinc-200 dark:border-zinc-800">
-                              <div className="flex items-baseline justify-between mb-1">
-                                {!comment.isAnonymous &&
-                                  comment.author?.id &&
-                                  comment.author.id !== "hidden" ? (
-                                  <Link
-                                    href={
-                                      comment.author.id === session.user.id
-                                        ? "/profile"
-                                        : `/users/${comment.author.id}`
-                                    }
-                                    className="text-sm font-semibold text-zinc-900 dark:text-zinc-100 hover:text-blue-600 dark:hover:text-blue-400 transition-colors"
-                                  >
-                                    {comment.author?.username}
-                                  </Link>
-                                ) : (
-                                  <span className="text-sm font-semibold text-zinc-500">
-                                    {comment.author?.username}
-                                  </span>
-                                )}
-                                <span className="text-[10px] text-zinc-400">
-                                  {new Date(comment.createdAt).toLocaleTimeString("vi-VN", {
-                                    hour: "2-digit",
-                                    minute: "2-digit",
-                                  })}
-                                </span>
-                              </div>
-                              <p className="text-sm text-zinc-700 dark:text-zinc-300">{comment.content}</p>
-                            </div>
-                          </div>
-                        ))
-                      )}
-                    </div>
-
-                    {commentError && (
-                      <p className="text-xs text-red-500 mb-3 flex items-center gap-1.5">
-                        <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                        <span>{commentError}</span>
-                      </p>
-                    )}
-
-                    <form
-                      onSubmit={(e) => handleCreateComment(e, post.id)}
-                      className="flex flex-col space-y-3"
-                    >
-                      <div className="flex items-center space-x-2">
-                        <input
-                          type="text"
-                          placeholder="Viết bình luận..."
-                          value={commentContent}
-                          onChange={(e) => setCommentContent(e.target.value)}
-                          className="flex-1 px-4 py-2.5 rounded-full bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 outline-none text-sm focus:border-blue-500"
-                        />
-                        <button
-                          type="submit"
-                          disabled={!commentContent.trim()}
-                          className="p-2.5 bg-blue-600 text-white rounded-full hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-                        >
-                          <Send className="w-5 h-5" />
-                        </button>
-                      </div>
-                      <label className="flex items-center space-x-2 cursor-pointer text-xs text-zinc-500 ml-2">
-                        <input
-                          type="checkbox"
-                          checked={isCommentAnon}
-                          onChange={(e) => setIsCommentAnon(e.target.checked)}
-                          className="w-3.5 h-3.5 rounded border-zinc-300 accent-blue-600"
-                        />
-                        <span>Bình luận ẩn danh</span>
-                      </label>
-                    </form>
-                  </div>
-                )}
-              </div>
-            );
-          })
+          allPosts.map((post) => (
+            <PostCard
+              key={post.id}
+              post={post}
+              currentUserId={session.user.id}
+              accessToken={session.access_token}
+              selectedTag={selectedTag}
+              onTagClick={handleToggleTag}
+              onReact={handleReact}
+              onEditClick={(target) => setEditingPost(target)}
+              onDeleteClick={(target) => {
+                setDeleteError(null);
+                setDeletingPost(target);
+              }}
+              onCommentCountChange={(postId, delta) =>
+                setAllPosts((prev) =>
+                  prev.map((p) =>
+                    p.id === postId
+                      ? {
+                        ...p,
+                        _count: {
+                          ...p._count,
+                          comments: Math.max(0, (p._count?.comments || 0) + delta),
+                        },
+                      }
+                      : p
+                  )
+                )
+              }
+              onNotify={showToast}
+            />
+          ))
         )}
 
         {hasMore && (
@@ -1037,14 +648,42 @@ export default function Home() {
         )}
       </div>
 
-      {/* Toast thông báo lỗi khi thao tác trên bảng tin */}
-      {toastError && (
-        <div className="fixed bottom-5 right-5 z-50 max-w-sm flex items-center gap-2.5 px-4 py-3 rounded-xl bg-red-600 text-white text-sm shadow-lg">
-          <AlertCircle className="w-4 h-4 shrink-0" />
-          <span className="flex-1">{toastError}</span>
+      {editingPost && (
+        <EditPostModal
+          post={editingPost}
+          accessToken={session.access_token}
+          onClose={() => setEditingPost(null)}
+          onSaved={handlePostSaved}
+        />
+      )}
+
+      {deletingPost && (
+        <ConfirmDeleteModal
+          title="Xóa bài viết?"
+          description={`Bạn chắc chắn muốn xóa "${deletingPost.title}"? Toàn bộ bình luận, tương tác và tài liệu đính kèm của bài viết này cũng sẽ bị xóa vĩnh viễn.`}
+          loading={deleting}
+          error={deleteError}
+          onCancel={() => {
+            if (!deleting) setDeletingPost(null);
+          }}
+          onConfirm={handleConfirmDelete}
+        />
+      )}
+
+      {toast && (
+        <div
+          className={`fixed bottom-5 right-5 z-50 max-w-sm flex items-center gap-2.5 px-4 py-3 rounded-xl text-white text-sm shadow-lg ${toast.type === "error" ? "bg-red-600" : "bg-green-600"
+            }`}
+        >
+          {toast.type === "error" ? (
+            <AlertCircle className="w-4 h-4 shrink-0" />
+          ) : (
+            <CheckCircle2 className="w-4 h-4 shrink-0" />
+          )}
+          <span className="flex-1">{toast.text}</span>
           <button
             type="button"
-            onClick={() => setToastError(null)}
+            onClick={() => setToast(null)}
             className="opacity-80 hover:opacity-100"
             aria-label="Đóng thông báo"
           >
@@ -1053,5 +692,19 @@ export default function Home() {
         </div>
       )}
     </div>
+  );
+}
+
+export default function Home() {
+  return (
+    <Suspense
+      fallback={
+        <div className="min-h-[60vh] flex items-center justify-center">
+          <Loader2 className="w-6 h-6 animate-spin text-blue-500" />
+        </div>
+      }
+    >
+      <HomeFeed />
+    </Suspense>
   );
 }
