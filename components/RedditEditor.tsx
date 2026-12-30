@@ -8,24 +8,8 @@ import Superscript from "@tiptap/extension-superscript";
 import Link from "@tiptap/extension-link";
 import Image from "@tiptap/extension-image";
 import {
-  Bold,
-  Italic,
-  Strikethrough,
-  Superscript as SuperscriptIcon,
-  Heading2,
-  Link2,
-  Image as ImageIcon,
-  List,
-  ListOrdered,
-  Quote,
-  Code,
-  FileCode2,
-  Minus,
-  Undo2,
-  Redo2,
-  Check,
-  X,
-  Loader2,
+  Bold, Italic, Strikethrough, Superscript as SuperscriptIcon, Heading2, Link2, Image as ImageIcon,
+  List, ListOrdered, Quote, Code, FileCode2, Minus, Undo2, Redo2, Check, X, Loader2,
 } from "lucide-react";
 
 interface RedditEditorProps {
@@ -114,14 +98,6 @@ export default function RedditEditor({
       editor.commands.clearContent();
     } else if (value && editor.isEmpty) {
       editor.commands.setContent(value);
-    }
-  }, [value, editor]);
-
-  // Reset nội dung khi form đăng bài thành công (setContent(""))
-  useEffect(() => {
-    if (!editor) return;
-    if (value === "" && !editor.isEmpty) {
-      editor.commands.clearContent();
     }
   }, [value, editor]);
 
