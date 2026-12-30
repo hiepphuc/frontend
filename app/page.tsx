@@ -1,24 +1,45 @@
 "use client";
 
 import { useState, useEffect, useRef } from "react";
-import { supabase } from "@/lib/supabase";
 import {
-  MessageCircle, Send, Users, Shield, Zap, Paperclip, FileText, X,
-  ThumbsUp, Lightbulb, PartyPopper, Smile, ArrowBigUp, ArrowBigDown, Loader2
+  MessageCircle,
+  Send,
+  Paperclip,
+  FileText,
+  X,
+  ThumbsUp,
+  Lightbulb,
+  PartyPopper,
+  Smile,
+  ArrowBigUp,
+  ArrowBigDown,
+  Loader2,
+  AlertCircle,
 } from "lucide-react";
-import Link from "next/link";
 
+import { useAuth } from "@/components/AuthProvider";
 import RedditEditor from "@/components/RedditEditor";
 import PostContent from "@/components/PostContent";
 import TagInput from "@/components/TagInput";
 import TagBadge from "@/components/TagBadge";
 import { uploadToAttachments } from "@/lib/storage";
+import { apiFetch, ApiError, getErrorMessage } from "@/lib/api";
 import { TagItem } from "@/lib/tags";
 
 const isImageFile = (fileName: string) =>
   /\.(jpe?g|png|gif|webp|avif|bmp)$/i.test(fileName || "");
 
+type StatusMsg = { text: string; type: "info" | "success" | "error" } | null;
+
 export default function Home() {
+  const { session } = useAuth();
+  const currentUserId = session?.user?.id;
+  const tokenRef = useRef<string | undefined>(undefined);
+
+  useEffect(() => {
+    tokenRef.current = session?.access_token;
+  }, [session?.access_token]);
+
   const [allPosts, setAllPosts] = useState<any[]>([]);
 
   const [title, setTitle] = useState("");
@@ -36,17 +57,25 @@ export default function Home() {
   const [isFetching, setIsFetching] = useState(false);
   const observerTarget = useRef<HTMLDivElement>(null);
 
-  const [message, setMessage] = useState("");
-  const [session, setSession] = useState<any>(null);
-  const [loadingSession, setLoadingSession] = useState(true);
+  const [message, setMessage] = useState<StatusMsg>(null);
+  const [toastError, setToastError] = useState<string | null>(null);
 
   const [activePostId, setActivePostId] = useState<string | null>(null);
   const [comments, setComments] = useState<any[]>([]);
+  const [loadingComments, setLoadingComments] = useState(false);
   const [commentContent, setCommentContent] = useState("");
+  const [commentError, setCommentError] = useState<string | null>(null);
   const [isCommentAnon, setIsCommentAnon] = useState(false);
 
   const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
   const [isUploading, setIsUploading] = useState(false);
+
+  const showToastError = (text: string) => {
+    setToastError(text);
+    setTimeout(() => {
+      setToastError((curr) => (curr === text ? null : curr));
+    }, 4000);
+  };
 
   // Khôi phục bản nháp
   useEffect(() => {
@@ -65,25 +94,17 @@ export default function Home() {
     }
   }, []);
 
-  // Lấy session 1 lần khi vào trang
-  useEffect(() => {
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      setSession(session);
-      setLoadingSession(false);
-    });
-  }, []);
-
-  // Tải danh sách thẻ phổ biến
   const loadPopularTags = async (token: string) => {
-    const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/tags?limit=10`, {
-      headers: { Authorization: `Bearer ${token}` },
-    });
-    if (res.ok) {
-      setPopularTags(await res.json());
+    try {
+      const res = await apiFetch("/tags?limit=10", {}, token);
+      if (res.ok) {
+        setPopularTags(await res.json());
+      }
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) return;
     }
   };
 
-  // Tải bài viết theo filter & tag
   const loadPosts = async (
     token: string,
     pageNum: number,
@@ -92,51 +113,57 @@ export default function Home() {
     isReset: boolean = false
   ) => {
     setIsFetching(true);
-    const params = new URLSearchParams({
-      filter: currentFilter,
-      page: String(pageNum),
-      limit: "5",
-    });
-    if (currentTag) {
-      params.set("tag", currentTag);
-    }
+    try {
+      const params = new URLSearchParams({
+        filter: currentFilter,
+        page: String(pageNum),
+        limit: "5",
+      });
+      if (currentTag) params.set("tag", currentTag);
 
-    const res = await fetch(
-      `${process.env.NEXT_PUBLIC_API_URL}/posts?${params.toString()}`,
-      {
-        headers: { Authorization: `Bearer ${token}` },
+      const res = await apiFetch(`/posts?${params.toString()}`, {}, token);
+      if (!res.ok) {
+        showToastError(
+          await getErrorMessage(res, "Không thể tải bảng tin. Vui lòng thử lại.")
+        );
+        return;
       }
-    );
 
-    if (res.ok) {
       const data = await res.json();
       if (data.length < 5) setHasMore(false);
       setAllPosts((prev) => (isReset ? data : [...prev, ...data]));
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) return;
+      showToastError("Mất kết nối tới máy chủ. Vui lòng thử lại.");
+    } finally {
+      setIsFetching(false);
     }
-    setIsFetching(false);
   };
 
-  // Reload bài viết khi đổi filter hoặc tag
+  // Tải lại bảng tin khi đổi tài khoản, loại bài hoặc thẻ (không reset khi chỉ refresh token ngầm)
   useEffect(() => {
-    if (!session) return;
+    const token = tokenRef.current;
+    if (!currentUserId || !token) return;
     setPage(1);
     setHasMore(true);
-    loadPosts(session.access_token, 1, filter, selectedTag, true);
-  }, [session, filter, selectedTag]);
+    loadPosts(token, 1, filter, selectedTag, true);
+  }, [currentUserId, filter, selectedTag]);
 
   useEffect(() => {
-    if (!session) return;
-    loadPopularTags(session.access_token);
-  }, [session]);
+    const token = tokenRef.current;
+    if (!currentUserId || !token) return;
+    loadPopularTags(token);
+  }, [currentUserId]);
 
-  // Cuộn vô hạn (giữ nguyên cả filter và selectedTag)
+  // Cuộn vô hạn
   useEffect(() => {
     const observer = new IntersectionObserver(
       (entries) => {
-        if (entries[0].isIntersecting && hasMore && !isFetching && session) {
+        const token = tokenRef.current;
+        if (entries[0].isIntersecting && hasMore && !isFetching && token) {
           const nextPage = page + 1;
           setPage(nextPage);
-          loadPosts(session.access_token, nextPage, filter, selectedTag, false);
+          loadPosts(token, nextPage, filter, selectedTag, false);
         }
       },
       { threshold: 0.1 }
@@ -147,7 +174,9 @@ export default function Home() {
     }
 
     return () => observer.disconnect();
-  }, [hasMore, isFetching, page, filter, selectedTag, session]);
+  }, [hasMore, isFetching, page, filter, selectedTag]);
+
+  if (!session) return null;
 
   const handleToggleTag = (tagName: string) => {
     setSelectedTag((prev) => (prev === tagName ? null : tagName));
@@ -155,45 +184,62 @@ export default function Home() {
 
   const handleCreatePost = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!session) return;
     if (!content.trim() && selectedFiles.length === 0) {
-      return setMessage("Vui lòng nhập nội dung hoặc đính kèm file!");
+      setMessage({
+        text: "Vui lòng nhập nội dung hoặc đính kèm file!",
+        type: "error",
+      });
+      return;
     }
 
     setIsUploading(true);
-    setMessage("Đang tải file lên...");
-
     const uploadedDocs = [];
-    for (const file of selectedFiles) {
-      try {
-        uploadedDocs.push(await uploadToAttachments(file, "post-docs"));
-      } catch (err: any) {
-        setMessage(`Lỗi tải file "${file.name}": ${err.message}`);
-        setIsUploading(false);
-        return;
+
+    if (selectedFiles.length > 0) {
+      setMessage({ text: "Đang tải file lên...", type: "info" });
+      for (const file of selectedFiles) {
+        try {
+          uploadedDocs.push(await uploadToAttachments(file, "post-docs"));
+        } catch (err: any) {
+          setMessage({
+            text: `Lỗi tải file "${file.name}": ${err.message}`,
+            type: "error",
+          });
+          setIsUploading(false);
+          return;
+        }
       }
     }
 
-    setMessage("Đang lưu bài viết...");
-    const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/posts`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${session.access_token}`,
-      },
-      body: JSON.stringify({
-        title,
-        content,
-        isAnonymous,
-        type: postType,
-        documents: uploadedDocs,
-        tags,
-      }),
-    });
+    setMessage({ text: "Đang lưu bài viết...", type: "info" });
 
-    if (res.ok) {
+    try {
+      const res = await apiFetch(
+        "/posts",
+        {
+          method: "POST",
+          body: JSON.stringify({
+            title,
+            content,
+            isAnonymous,
+            type: postType,
+            documents: uploadedDocs,
+            tags,
+          }),
+        },
+        session.access_token
+      );
+
+      if (!res.ok) {
+        setMessage({
+          text: await getErrorMessage(res, "Có lỗi khi lưu bài viết."),
+          type: "error",
+        });
+        return;
+      }
+
       const submittedTags = [...tags];
-      setMessage("Đăng bài thành công!");
+      setMessage({ text: "Đăng bài thành công!", type: "success" });
       setTitle("");
       setContent("");
       setTags([]);
@@ -202,7 +248,6 @@ export default function Home() {
       setSelectedFiles([]);
       localStorage.removeItem("post_draft");
 
-      // Nếu đang lọc 1 tag khác với bài vừa đăng thì bỏ lọc để thấy ngay bài mới
       if (selectedTag && !submittedTags.includes(selectedTag)) {
         setSelectedTag(null);
       } else {
@@ -211,15 +256,19 @@ export default function Home() {
         loadPosts(session.access_token, 1, filter, selectedTag, true);
       }
       loadPopularTags(session.access_token);
-      setTimeout(() => setMessage(""), 3000);
-    } else {
-      setMessage("Có lỗi khi lưu bài viết.");
+      setTimeout(() => setMessage(null), 3000);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) return;
+      setMessage({
+        text: "Không thể kết nối tới máy chủ để đăng bài.",
+        type: "error",
+      });
+    } finally {
+      setIsUploading(false);
     }
-    setIsUploading(false);
   };
 
   const handleReact = async (postId: string, reactionType: string) => {
-    if (!session) return;
     const userId = session.user.id;
     const previousPosts = [...allPosts];
 
@@ -248,69 +297,111 @@ export default function Home() {
     );
 
     try {
-      const res = await fetch(
-        `${process.env.NEXT_PUBLIC_API_URL}/posts/${postId}/react`,
+      const res = await apiFetch(
+        `/posts/${postId}/react`,
         {
           method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${session.access_token}`,
-          },
           body: JSON.stringify({ type: reactionType }),
-        }
+        },
+        session.access_token
       );
-      if (!res.ok) throw new Error("API Error");
-    } catch {
+      if (!res.ok) {
+        setAllPosts(previousPosts);
+        showToastError(
+          await getErrorMessage(res, "Không thể gửi tương tác. Vui lòng thử lại.")
+        );
+      }
+    } catch (err) {
       setAllPosts(previousPosts);
+      if (err instanceof ApiError && err.status === 401) return;
+      showToastError("Mất kết nối khi gửi tương tác. Vui lòng thử lại.");
     }
   };
 
   const countReaction = (reactions: any[], type: string) =>
     reactions.filter((r) => r.type === type).length;
   const hasReacted = (reactions: any[], type: string) =>
-    reactions.some((r) => r.type === type && r.userId === session?.user.id);
+    reactions.some((r) => r.type === type && r.userId === session.user.id);
 
   const toggleComments = async (postId: string) => {
+    setCommentError(null);
     if (activePostId === postId) {
       setActivePostId(null);
       return;
     }
     setActivePostId(postId);
     setComments([]);
-    const res = await fetch(
-      `${process.env.NEXT_PUBLIC_API_URL}/comments?postId=${postId}`,
-      {
-        headers: { Authorization: `Bearer ${session?.access_token}` },
+    setLoadingComments(true);
+
+    try {
+      const res = await apiFetch(
+        `/comments?postId=${encodeURIComponent(postId)}`,
+        {},
+        session.access_token
+      );
+      if (!res.ok) {
+        setCommentError(await getErrorMessage(res, "Không thể tải bình luận."));
+        return;
       }
-    );
-    if (res.ok) setComments(await res.json());
+      setComments(await res.json());
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) return;
+      setCommentError("Mất kết nối khi tải bình luận.");
+    } finally {
+      setLoadingComments(false);
+    }
   };
 
   const handleCreateComment = async (e: React.FormEvent, postId: string) => {
     e.preventDefault();
     if (!commentContent.trim()) return;
-    const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/comments`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${session?.access_token}`,
-      },
-      body: JSON.stringify({
-        content: commentContent,
-        postId,
-        isAnonymous: isCommentAnon,
-      }),
-    });
-    if (res.ok) {
+    setCommentError(null);
+
+    try {
+      const res = await apiFetch(
+        "/comments",
+        {
+          method: "POST",
+          body: JSON.stringify({
+            content: commentContent,
+            postId,
+            isAnonymous: isCommentAnon,
+          }),
+        },
+        session.access_token
+      );
+
+      if (!res.ok) {
+        setCommentError(await getErrorMessage(res, "Không thể gửi bình luận."));
+        return;
+      }
+
       setCommentContent("");
       setIsCommentAnon(false);
-      const refreshRes = await fetch(
-        `${process.env.NEXT_PUBLIC_API_URL}/comments?postId=${postId}`,
-        {
-          headers: { Authorization: `Bearer ${session?.access_token}` },
-        }
+
+      // Cập nhật bộ đếm bình luận trên bài viết
+      setAllPosts((prev) =>
+        prev.map((p) =>
+          p.id === postId
+            ? {
+              ...p,
+              _count: { ...p._count, comments: (p._count?.comments || 0) + 1 },
+            }
+            : p
+        )
       );
-      if (refreshRes.ok) setComments(await refreshRes.json());
+
+      const refreshRes = await apiFetch(
+        `/comments?postId=${encodeURIComponent(postId)}`,
+        {},
+        session.access_token
+      );
+      if (refreshRes.ok) {
+        setComments(await refreshRes.json());
+      }
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) return;
+      setCommentError("Mất kết nối khi gửi bình luận.");
     }
   };
 
@@ -319,66 +410,13 @@ export default function Home() {
       const uploaded = await uploadToAttachments(file, "post-images");
       return uploaded.url;
     } catch (err: any) {
-      setMessage(`Tải ảnh lên thất bại: ${err.message}`);
+      setMessage({
+        text: `Tải ảnh lên thất bại: ${err.message}`,
+        type: "error",
+      });
       return null;
     }
   };
-
-  if (loadingSession)
-    return (
-      <div className="min-h-[80vh] flex items-center justify-center">
-        Đang tải...
-      </div>
-    );
-
-  if (!session)
-    return (
-      <div className="flex flex-col items-center justify-center min-h-[80vh] text-center px-4 space-y-8 py-20">
-        <div className="space-y-4 max-w-2xl">
-          <h1 className="text-4xl sm:text-6xl font-black text-zinc-900 dark:text-white tracking-tight">
-            Cộng đồng <span className="text-blue-600">Học thuật</span> dành cho
-            Sinh viên
-          </h1>
-          <p className="text-lg text-zinc-600 dark:text-zinc-400">
-            Hỏi đáp bài tập, review tín chỉ, chia sẻ tài liệu và kết nối với hàng
-            ngàn sinh viên khác. Bạn có thể lựa chọn đăng bài công khai hoặc ẩn
-            danh an toàn.
-          </p>
-        </div>
-        <Link
-          href="/auth"
-          className="px-8 py-3.5 bg-blue-600 text-white text-lg font-semibold rounded-full hover:bg-blue-700 transition-transform hover:scale-105 shadow-lg shadow-blue-500/30"
-        >
-          Tham gia ngay
-        </Link>
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-8 mt-16 max-w-4xl text-left">
-          <div className="p-6 bg-white dark:bg-zinc-900 rounded-2xl border border-zinc-200 dark:border-zinc-800">
-            <Shield className="w-10 h-10 text-blue-500 mb-4" />
-            <h3 className="font-bold text-lg mb-2">Ẩn danh an toàn</h3>
-            <p className="text-zinc-600 dark:text-zinc-400 text-sm">
-              Thoải mái review môn học và giảng viên mà không sợ lộ danh tính
-              thật.
-            </p>
-          </div>
-          <div className="p-6 bg-white dark:bg-zinc-900 rounded-2xl border border-zinc-200 dark:border-zinc-800">
-            <Users className="w-10 h-10 text-purple-500 mb-4" />
-            <h3 className="font-bold text-lg mb-2">Kết nối dễ dàng</h3>
-            <p className="text-zinc-600 dark:text-zinc-400 text-sm">
-              Tìm kiếm đồng đội làm đồ án và học nhóm thông qua hồ sơ kỹ năng cá
-              nhân.
-            </p>
-          </div>
-          <div className="p-6 bg-white dark:bg-zinc-900 rounded-2xl border border-zinc-200 dark:border-zinc-800">
-            <Zap className="w-10 h-10 text-yellow-500 mb-4" />
-            <h3 className="font-bold text-lg mb-2">Tốc độ & Hiện đại</h3>
-            <p className="text-zinc-600 dark:text-zinc-400 text-sm">
-              Nền tảng được xây dựng với công nghệ mới nhất, đảm bảo trải nghiệm
-              mượt mà.
-            </p>
-          </div>
-        </div>
-      </div>
-    );
 
   return (
     <div className="max-w-3xl mx-auto p-4 sm:p-6 space-y-6 font-sans pb-20">
@@ -421,14 +459,12 @@ export default function Home() {
             className="w-full px-4 py-3 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 focus:ring-2 focus:ring-blue-500 outline-none"
           />
 
-          {/* Ô gắn thẻ kiểu StackOverflow */}
           <TagInput
             value={tags}
             onChange={setTags}
             accessToken={session.access_token}
           />
 
-          {/* Vùng chọn Media & Tài liệu nét đứt */}
           <div className="rounded-2xl border border-dashed border-zinc-300 dark:border-zinc-700 p-4 text-center space-y-3">
             <p className="text-xs text-zinc-500">Tài liệu đính kèm (tùy chọn)</p>
             <label className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-zinc-100 hover:bg-zinc-200 dark:bg-zinc-800 dark:hover:bg-zinc-700 text-sm font-medium cursor-pointer transition-colors">
@@ -484,7 +520,16 @@ export default function Home() {
           {/* Hàng thông báo & nút hành động dưới cùng */}
           <div className="space-y-2 pt-1">
             {message && (
-              <p className="text-sm text-blue-500 text-right">{message}</p>
+              <p
+                className={`text-sm text-right ${message.type === "error"
+                    ? "text-red-500"
+                    : message.type === "success"
+                      ? "text-green-600 dark:text-green-400"
+                      : "text-blue-500"
+                  }`}
+              >
+                {message.text}
+              </p>
             )}
             <div className="flex flex-wrap items-center justify-between gap-3">
               <label className="flex items-center gap-2 cursor-pointer text-sm text-zinc-600 dark:text-zinc-400">
@@ -511,7 +556,10 @@ export default function Home() {
                         isAnonymous,
                       })
                     );
-                    setMessage("Đã lưu nháp tạm trên trình duyệt!");
+                    setMessage({
+                      text: "Đã lưu nháp tạm trên trình duyệt!",
+                      type: "success",
+                    });
                   }}
                   className="px-5 py-2 rounded-full bg-zinc-200 hover:bg-zinc-300 dark:bg-zinc-800 dark:hover:bg-zinc-700 text-sm font-semibold whitespace-nowrap shrink-0 transition-colors"
                 >
@@ -550,7 +598,7 @@ export default function Home() {
         ))}
       </div>
 
-      {/* Thanh thẻ phổ biến & trạng thái đang lọc theo thẻ */}
+      {/* Thanh thẻ phổ biến & trạng thái đang lọc */}
       {(popularTags.length > 0 || selectedTag) && (
         <div className="space-y-2.5">
           {popularTags.length > 0 && (
@@ -838,7 +886,11 @@ export default function Home() {
                 {activePostId === post.id && (
                   <div className="px-6 py-4 bg-zinc-50 dark:bg-zinc-950 border-t border-zinc-200 dark:border-zinc-800">
                     <div className="space-y-4 mb-6">
-                      {comments.length === 0 ? (
+                      {loadingComments ? (
+                        <div className="flex justify-center py-2">
+                          <Loader2 className="w-5 h-5 animate-spin text-blue-500" />
+                        </div>
+                      ) : comments.length === 0 && !commentError ? (
                         <p className="text-sm text-center text-zinc-500 italic">
                           Chưa có bình luận nào. Hãy là người đầu tiên!
                         </p>
@@ -884,6 +936,13 @@ export default function Home() {
                         ))
                       )}
                     </div>
+
+                    {commentError && (
+                      <p className="text-xs text-red-500 mb-3 flex items-center gap-1.5">
+                        <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                        <span>{commentError}</span>
+                      </p>
+                    )}
 
                     <form
                       onSubmit={(e) => handleCreateComment(e, post.id)}
@@ -938,6 +997,22 @@ export default function Home() {
           </div>
         )}
       </div>
+
+      {/* Toast thông báo lỗi khi thao tác trên bảng tin */}
+      {toastError && (
+        <div className="fixed bottom-5 right-5 z-50 max-w-sm flex items-center gap-2.5 px-4 py-3 rounded-xl bg-red-600 text-white text-sm shadow-lg">
+          <AlertCircle className="w-4 h-4 shrink-0" />
+          <span className="flex-1">{toastError}</span>
+          <button
+            type="button"
+            onClick={() => setToastError(null)}
+            className="opacity-80 hover:opacity-100"
+            aria-label="Đóng thông báo"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
     </div>
   );
 }

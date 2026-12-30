@@ -1,31 +1,54 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { supabase } from "@/lib/supabase";
 import { Mail, GraduationCap, Medal, BookOpen, Award, Globe, Link } from "lucide-react";
+import { useAuth } from "@/components/AuthProvider";
+import { apiFetch, ApiError, getErrorMessage } from "@/lib/api";
 
 export default function ProfilePage() {
+  const { session } = useAuth();
   const [profile, setProfile] = useState<any>(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    const fetchProfile = async () => {
-      const { data: { session } } = await supabase.auth.getSession();
-      if (session) {
-        const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/users/me`, {
-          headers: { Authorization: `Bearer ${session.access_token}` },
-        });
-        if (res.ok) {
-          setProfile(await res.json());
-        }
-      }
-      setLoading(false);
-    };
-    fetchProfile();
-  }, []);
+    if (!session) return;
+    let active = true;
 
+    const fetchProfile = async () => {
+      setLoading(true);
+      setError(null);
+      try {
+        const res = await apiFetch("/users/me", {}, session.access_token);
+        if (!active) return;
+        if (!res.ok) {
+          setError(await getErrorMessage(res, "Không thể tải hồ sơ."));
+          return;
+        }
+        setProfile(await res.json());
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 401) return;
+        if (active) setError("Mất kết nối tới máy chủ khi tải hồ sơ.");
+      } finally {
+        if (active) setLoading(false);
+      }
+    };
+
+    fetchProfile();
+    return () => {
+      active = false;
+    };
+  }, [session?.user?.id]);
+
+  if (!session) return null;
   if (loading) return <div className="text-center p-10">Đang tải hồ sơ...</div>;
-  if (!profile) return <div className="text-center p-10">Vui lòng đăng nhập để xem hồ sơ.</div>;
+  if (error || !profile) {
+    return (
+      <div className="text-center p-10 text-red-500">
+        {error || "Không tìm thấy hồ sơ."}
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-zinc-50 dark:bg-black font-sans py-10 px-4 sm:px-6 lg:px-8">

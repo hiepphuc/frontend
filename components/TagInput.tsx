@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Tag as TagIcon, X } from "lucide-react";
 import { MAX_TAGS_PER_POST, normalizeTag, TagItem } from "@/lib/tags";
+import { apiFetch } from "@/lib/api"
 
 interface TagInputProps {
   value: string[];
@@ -53,9 +54,11 @@ export default function TagInput({
       try {
         const q = inputValue.trim().replace(/^#+/, "");
         const url = `${process.env.NEXT_PUBLIC_API_URL}/tags?q=${encodeURIComponent(q)}&limit=8`;
-        const res = await fetch(url, {
-          headers: { Authorization: `Bearer ${accessToken}` },
-        });
+        const res = await apiFetch(
+          `/tags?q=${encodeURIComponent(q)}&limit=8`,
+          {},
+          accessToken
+        );
         if (!res.ok || cancelled) return;
         const data: TagItem[] = await res.json();
         if (cancelled) return;
@@ -194,8 +197,8 @@ export default function TagInput({
                 setInputValue("");
               }}
               className={`w-full flex items-center justify-between px-3 py-2 text-left text-sm transition-colors ${idx === highlightIndex
-                  ? "bg-blue-50 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300"
-                  : "hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-800 dark:text-zinc-200"
+                ? "bg-blue-50 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300"
+                : "hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-800 dark:text-zinc-200"
                 }`}
             >
               <span className="inline-flex items-center rounded-md px-2 py-0.5 text-xs font-semibold bg-zinc-200/80 text-zinc-800 dark:bg-zinc-800 dark:text-zinc-200">
