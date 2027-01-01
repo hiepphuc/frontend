@@ -53,7 +53,6 @@ export default function TagInput({
     const timer = setTimeout(async () => {
       try {
         const q = inputValue.trim().replace(/^#+/, "");
-        const url = `${process.env.NEXT_PUBLIC_API_URL}/tags?q=${encodeURIComponent(q)}&limit=8`;
         const res = await apiFetch(
           `/tags?q=${encodeURIComponent(q)}&limit=8`,
           {},
