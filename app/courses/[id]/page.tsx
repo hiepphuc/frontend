@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import {
@@ -8,7 +8,9 @@ import {
   ArrowLeft,
   BookOpen,
   CheckCircle2,
+  Clock,
   FileText,
+  Flame,
   Loader2,
   PenSquare,
   Users,
@@ -20,7 +22,12 @@ import EditPostModal from "@/components/EditPostModal";
 import ConfirmDeleteModal from "@/components/ConfirmDeleteModal";
 import { apiFetch, ApiError, getErrorMessage } from "@/lib/api";
 import { CourseItem } from "@/lib/courses";
-import { PostItem } from "@/lib/posts";
+import {
+  PostFilter,
+  PostItem,
+  PostSort,
+  PostsPageResponse,
+} from "@/lib/posts";
 
 type Toast = { text: string; type: "success" | "error" } | null;
 
@@ -42,7 +49,8 @@ export default function CourseDetailPage() {
   const [courseError, setCourseError] = useState<string | null>(null);
 
   const [posts, setPosts] = useState<PostItem[]>([]);
-  const [filter, setFilter] = useState<"ALL" | "DISCUSSION" | "QA">("ALL");
+  const [filter, setFilter] = useState<PostFilter>("ALL");
+  const [sort, setSort] = useState<PostSort>("newest");
   const [page, setPage] = useState(1);
   const [hasMore, setHasMore] = useState(true);
   const [isFetching, setIsFetching] = useState(false);
@@ -56,12 +64,12 @@ export default function CourseDetailPage() {
 
   const [toast, setToast] = useState<Toast>(null);
 
-  const showToast = (text: string, type: "success" | "error") => {
+  const showToast = useCallback((text: string, type: "success" | "error") => {
     setToast({ text, type });
     setTimeout(() => {
       setToast((curr) => (curr?.text === text ? null : curr));
     }, 3500);
-  };
+  }, []);
 
   useEffect(() => {
     const token = tokenRef.current;
@@ -99,62 +107,77 @@ export default function CourseDetailPage() {
     };
   }, [courseId, currentUserId]);
 
-  const loadPosts = async (
-    token: string,
-    pageNum: number,
-    currentFilter: string,
-    isReset: boolean
-  ) => {
-    if (!courseId) return;
-    const reqId = ++requestIdRef.current;
-    setIsFetching(true);
-    try {
-      const qs = new URLSearchParams({
-        filter: currentFilter,
-        courseId,
-        page: String(pageNum),
-        limit: "5",
-      });
-      const res = await apiFetch(`/posts?${qs.toString()}`, {}, token);
-      if (reqId !== requestIdRef.current) return;
+  const loadPosts = useCallback(
+    async (
+      token: string,
+      pageNum: number,
+      currentFilter: PostFilter,
+      currentSort: PostSort,
+      isReset: boolean
+    ) => {
+      if (!courseId) return;
+      const reqId = ++requestIdRef.current;
+      setIsFetching(true);
+      try {
+        const qs = new URLSearchParams({
+          filter: currentFilter,
+          sort: currentSort,
+          courseId,
+          page: String(pageNum),
+          limit: "5",
+        });
+        const res = await apiFetch(`/posts?${qs.toString()}`, {}, token);
+        if (reqId !== requestIdRef.current) return;
 
-      if (!res.ok) {
-        showToast(
-          await getErrorMessage(res, "Không thể tải bài viết của môn học."),
-          "error"
-        );
-        return;
-      }
+        if (!res.ok) {
+          showToast(
+            await getErrorMessage(res, "Không thể tải bài viết của môn học."),
+            "error"
+          );
+          return;
+        }
 
-      const data: PostItem[] = await res.json();
-      if (data.length < 5) setHasMore(false);
-      setPosts((prev) => (isReset ? data : [...prev, ...data]));
-    } catch (err) {
-      if (err instanceof ApiError && err.status === 401) return;
-      if (reqId === requestIdRef.current) {
-        showToast("Mất kết nối tới máy chủ.", "error");
+        const data: PostsPageResponse = await res.json();
+        setHasMore(Boolean(data.hasMore));
+        setPosts((prev) => {
+          if (isReset) return data.items;
+          const seen = new Set(prev.map((p) => p.id));
+          return [...prev, ...data.items.filter((p) => !seen.has(p.id))];
+        });
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 401) return;
+        if (reqId === requestIdRef.current) {
+          showToast("Mất kết nối tới máy chủ.", "error");
+        }
+      } finally {
+        if (reqId === requestIdRef.current) setIsFetching(false);
       }
-    } finally {
-      if (reqId === requestIdRef.current) setIsFetching(false);
-    }
-  };
+    },
+    [courseId, showToast]
+  );
 
   useEffect(() => {
     const token = tokenRef.current;
     if (!currentUserId || !courseId || !token) return;
     setPage(1);
     setHasMore(true);
-    loadPosts(token, 1, filter, true);
-  }, [currentUserId, courseId, filter]);
+    loadPosts(token, 1, filter, sort, true);
+  }, [currentUserId, courseId, filter, sort, loadPosts]);
 
   useEffect(() => {
     const observer = new IntersectionObserver(
       (entries) => {
         const token = tokenRef.current;
-        if (entries[0].isIntersecting && hasMore && !isFetching && token) {
+        if (
+          entries[0].isIntersecting &&
+          hasMore &&
+          !isFetching &&
+          posts.length > 0 &&
+          token
+        ) {
           const nextPage = page + 1;
           setPage(nextPage);
-          loadPosts(token, nextPage, filter, false);
+          loadPosts(token, nextPage, filter, sort, false);
         }
       },
       { threshold: 0.1 }
@@ -162,7 +185,7 @@ export default function CourseDetailPage() {
 
     if (observerTarget.current) observer.observe(observerTarget.current);
     return () => observer.disconnect();
-  }, [hasMore, isFetching, page, filter, courseId]);
+  }, [hasMore, isFetching, posts.length, page, filter, sort, loadPosts]);
 
   const handleReact = async (postId: string, reactionType: string) => {
     if (!session) return;
@@ -221,12 +244,12 @@ export default function CourseDetailPage() {
       setCourse((prev) =>
         prev && prev._count
           ? {
-              ...prev,
-              _count: {
-                ...prev._count,
-                posts: Math.max(0, prev._count.posts - 1),
-              },
-            }
+            ...prev,
+            _count: {
+              ...prev._count,
+              posts: Math.max(0, prev._count.posts - 1),
+            },
+          }
           : prev
       );
     } else if (!matchesFilter) {
@@ -257,12 +280,12 @@ export default function CourseDetailPage() {
       setCourse((prev) =>
         prev && prev._count
           ? {
-              ...prev,
-              _count: {
-                ...prev._count,
-                posts: Math.max(0, prev._count.posts - 1),
-              },
-            }
+            ...prev,
+            _count: {
+              ...prev._count,
+              posts: Math.max(0, prev._count.posts - 1),
+            },
+          }
           : prev
       );
       setDeletingPost(null);
@@ -305,7 +328,6 @@ export default function CourseDetailPage() {
         </div>
       ) : (
         <>
-          {/* Header thông tin môn học */}
           <div className="bg-white dark:bg-zinc-900 p-6 rounded-2xl border border-zinc-200 dark:border-zinc-800 shadow-sm space-y-4">
             <div className="flex flex-wrap items-start justify-between gap-4">
               <div className="space-y-1.5">
@@ -340,28 +362,53 @@ export default function CourseDetailPage() {
             </div>
           </div>
 
-          {/* Tabs lọc */}
-          <div className="flex space-x-2 border-b border-zinc-200 dark:border-zinc-800 pb-px">
-            {["ALL", "DISCUSSION", "QA"].map((tab) => (
+          <div className="flex flex-wrap items-end justify-between gap-3 border-b border-zinc-200 dark:border-zinc-800">
+            <div className="flex space-x-2">
+              {(["ALL", "DISCUSSION", "QA"] as const).map((tab) => (
+                <button
+                  key={tab}
+                  type="button"
+                  onClick={() => setFilter(tab)}
+                  className={`px-4 py-2 font-semibold text-sm transition-colors border-b-2 -mb-px cursor-pointer ${filter === tab
+                      ? "border-blue-600 text-blue-600 dark:border-blue-400 dark:text-blue-400"
+                      : "border-transparent text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-300"
+                    }`}
+                >
+                  {tab === "ALL"
+                    ? "Tất cả"
+                    : tab === "DISCUSSION"
+                      ? "Bài viết"
+                      : "Hỏi & Đáp"}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex items-center gap-1 p-1 mb-1.5 rounded-xl bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800">
               <button
-                key={tab}
-                onClick={() => setFilter(tab as any)}
-                className={`px-4 py-2 font-semibold text-sm transition-colors border-b-2 cursor-pointer ${
-                  filter === tab
-                    ? "border-blue-600 text-blue-600 dark:border-blue-400 dark:text-blue-400"
-                    : "border-transparent text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-300"
-                }`}
+                type="button"
+                onClick={() => setSort("newest")}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${sort === "newest"
+                    ? "bg-white dark:bg-zinc-800 text-zinc-900 dark:text-white shadow-xs"
+                    : "text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200"
+                  }`}
               >
-                {tab === "ALL"
-                  ? "Tất cả"
-                  : tab === "DISCUSSION"
-                    ? "Bài viết"
-                    : "Hỏi & Đáp"}
+                <Clock className="w-3.5 h-3.5" />
+                <span>Mới nhất</span>
               </button>
-            ))}
+              <button
+                type="button"
+                onClick={() => setSort("top")}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${sort === "top"
+                    ? "bg-white dark:bg-zinc-800 text-orange-600 dark:text-orange-400 shadow-xs"
+                    : "text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200"
+                  }`}
+              >
+                <Flame className="w-3.5 h-3.5" />
+                <span>Nổi bật</span>
+              </button>
+            </div>
           </div>
 
-          {/* Danh sách bài viết thuộc môn */}
           <div className="space-y-6">
             {posts.length === 0 && !isFetching ? (
               <div className="text-center py-12 bg-white dark:bg-zinc-900 rounded-2xl border border-zinc-200 dark:border-zinc-800 text-zinc-500 text-sm">
@@ -388,15 +435,15 @@ export default function CourseDetailPage() {
                       prev.map((p) =>
                         p.id === postId
                           ? {
-                              ...p,
-                              _count: {
-                                ...p._count,
-                                comments: Math.max(
-                                  0,
-                                  (p._count?.comments || 0) + delta
-                                ),
-                              },
-                            }
+                            ...p,
+                            _count: {
+                              ...p._count,
+                              comments: Math.max(
+                                0,
+                                (p._count?.comments || 0) + delta
+                              ),
+                            },
+                          }
                           : p
                       )
                     )
@@ -444,9 +491,8 @@ export default function CourseDetailPage() {
 
       {toast && (
         <div
-          className={`fixed bottom-5 right-5 z-50 max-w-sm flex items-center gap-2.5 px-4 py-3 rounded-xl text-white text-sm shadow-lg ${
-            toast.type === "error" ? "bg-red-600" : "bg-green-600"
-          }`}
+          className={`fixed bottom-5 right-5 z-50 max-w-sm flex items-center gap-2.5 px-4 py-3 rounded-xl text-white text-sm shadow-lg ${toast.type === "error" ? "bg-red-600" : "bg-green-600"
+            }`}
         >
           {toast.type === "error" ? (
             <AlertCircle className="w-4 h-4 shrink-0" />
@@ -457,7 +503,7 @@ export default function CourseDetailPage() {
           <button
             type="button"
             onClick={() => setToast(null)}
-            className="opacity-80 hover:opacity-100"
+            className="opacity-80 hover:opacity-100 cursor-pointer"
             aria-label="Đóng thông báo"
           >
             <X className="w-4 h-4" />

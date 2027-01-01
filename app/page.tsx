@@ -1,111 +1,142 @@
 "use client";
 
-import { Suspense, useEffect, useRef, useState } from "react";
+import {
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
   AlertCircle,
+  BookOpen,
   CheckCircle2,
+  Clock,
   FileText,
+  Flame,
+  GraduationCap,
   Loader2,
-  Paperclip,
+  PenSquare,
+  Search,
+  Tag,
+  Users,
   X,
 } from "lucide-react";
 
 import { useAuth } from "@/components/AuthProvider";
-import RedditEditor from "@/components/RedditEditor";
-import TagInput from "@/components/TagInput";
+import Avatar from "@/components/Avatar";
 import TagBadge from "@/components/TagBadge";
 import PostCard from "@/components/PostCard";
+import CreatePostModal from "@/components/CreatePostModal";
 import EditPostModal from "@/components/EditPostModal";
 import ConfirmDeleteModal from "@/components/ConfirmDeleteModal";
-import CourseSelect from "@/components/CourseSelect";
-import CourseBadge from "@/components/CourseBadge";
 import { CourseItem } from "@/lib/courses";
-import { uploadToAttachments } from "@/lib/storage";
 import { apiFetch, ApiError, getErrorMessage } from "@/lib/api";
-import { hasContentOrDocs, PostItem } from "@/lib/posts";
+import {
+  PostFilter,
+  PostItem,
+  PostSort,
+  PostsPageResponse,
+} from "@/lib/posts";
 import { TagItem } from "@/lib/tags";
 
-type StatusMsg = { text: string; type: "info" | "success" | "error" } | null;
 type Toast = { text: string; type: "success" | "error" } | null;
 
 function HomeFeed() {
   const { session } = useAuth();
   const router = useRouter();
   const searchParams = useSearchParams();
+
   const selectedTag = searchParams.get("tag") || null;
+  const searchQuery = searchParams.get("q")?.trim() || "";
+  const rawFilter = searchParams.get("filter");
+  const filter: PostFilter =
+    rawFilter === "DISCUSSION" || rawFilter === "QA" ? rawFilter : "ALL";
+  const sort: PostSort = searchParams.get("sort") === "top" ? "top" : "newest";
   const initialCourseId = searchParams.get("courseId") || "";
 
   const currentUserId = session?.user?.id;
   const tokenRef = useRef<string | undefined>(undefined);
+  const requestIdRef = useRef(0);
+  const handledCourseParamRef = useRef<string | null>(null);
 
   useEffect(() => {
     tokenRef.current = session?.access_token;
   }, [session?.access_token]);
 
   const [allPosts, setAllPosts] = useState<PostItem[]>([]);
-
-  const [title, setTitle] = useState("");
-  const [content, setContent] = useState("");
-  const [tags, setTags] = useState<string[]>([]);
-  const [courseId, setCourseId] = useState("");
   const [courses, setCourses] = useState<CourseItem[]>([]);
-  const selectedCourse = courses.find((c) => c.id === courseId);
-
-  const [isAnonymous, setIsAnonymous] = useState(false);
-  const [postType, setPostType] = useState<"DISCUSSION" | "QA">("DISCUSSION");
-  const [filter, setFilter] = useState<"ALL" | "DISCUSSION" | "QA">("ALL");
-
   const [popularTags, setPopularTags] = useState<TagItem[]>([]);
 
   const [page, setPage] = useState(1);
   const [hasMore, setHasMore] = useState(true);
   const [isFetching, setIsFetching] = useState(false);
+  const [isResetting, setIsResetting] = useState(false);
   const observerTarget = useRef<HTMLDivElement>(null);
 
-  const [message, setMessage] = useState<StatusMsg>(null);
+  const [showCreateModal, setShowCreateModal] = useState(false);
+  const [modalCourseId, setModalCourseId] = useState<string | undefined>(
+    undefined
+  );
+  const [modalPostType, setModalPostType] = useState<
+    "DISCUSSION" | "QA" | undefined
+  >(undefined);
+  const [hasDraft, setHasDraft] = useState(false);
+
   const [toast, setToast] = useState<Toast>(null);
-
-  const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
-  const [isUploading, setIsUploading] = useState(false);
-
   const [editingPost, setEditingPost] = useState<PostItem | null>(null);
   const [deletingPost, setDeletingPost] = useState<PostItem | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
 
-  const showToast = (text: string, type: "success" | "error") => {
+  const showToast = useCallback((text: string, type: "success" | "error") => {
     setToast({ text, type });
     setTimeout(() => {
       setToast((curr) => (curr?.text === text ? null : curr));
     }, 3500);
-  };
+  }, []);
 
-  // Khôi phục bản nháp
+  const updateUrlParams = useCallback(
+    (patch: Record<string, string | null>) => {
+      const next = new URLSearchParams(searchParams.toString());
+      for (const [key, value] of Object.entries(patch)) {
+        const shouldRemove =
+          value === null ||
+          value === "" ||
+          (key === "filter" && value === "ALL") ||
+          (key === "sort" && value === "newest");
+        if (shouldRemove) {
+          next.delete(key);
+        } else {
+          next.set(key, value);
+        }
+      }
+      const qs = next.toString();
+      router.replace(qs ? `/?${qs}` : "/", { scroll: false });
+    },
+    [router, searchParams]
+  );
+
   useEffect(() => {
-    const saved = localStorage.getItem("post_draft");
-    if (!saved) return;
-    try {
-      const draft = JSON.parse(saved);
-      if (draft.title) setTitle(draft.title);
-      if (draft.content) setContent(draft.content);
-      if (Array.isArray(draft.tags)) setTags(draft.tags);
-      if (draft.postType) setPostType(draft.postType);
-      if (draft.courseId && !initialCourseId) setCourseId(draft.courseId);
-      if (typeof draft.isAnonymous === "boolean")
-        setIsAnonymous(draft.isAnonymous);
-    } catch {
-      localStorage.removeItem("post_draft");
-    }
-  }, [initialCourseId]);
+    setHasDraft(Boolean(localStorage.getItem("post_draft")));
+  }, []);
 
+  // Tự mở modal đăng bài khi đi từ nút "Đăng bài trong môn này" (/courses/[id])
   useEffect(() => {
-    if (initialCourseId) {
-      setCourseId(initialCourseId);
+    if (!initialCourseId || handledCourseParamRef.current === initialCourseId) {
+      return;
     }
-  }, [initialCourseId]);
+    handledCourseParamRef.current = initialCourseId;
+    setModalCourseId(initialCourseId);
+    setModalPostType(undefined);
+    setShowCreateModal(true);
+    updateUrlParams({ courseId: null });
+  }, [initialCourseId, updateUrlParams]);
 
-  const loadPopularTags = async (token: string) => {
+  const loadPopularTags = useCallback(async (token: string) => {
     try {
       const res = await apiFetch("/tags?limit=10", {}, token);
       if (res.ok) {
@@ -114,45 +145,9 @@ function HomeFeed() {
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) return;
     }
-  };
+  }, []);
 
-  const loadPosts = async (
-    token: string,
-    pageNum: number,
-    currentFilter: string,
-    currentTag: string | null,
-    isReset: boolean = false
-  ) => {
-    setIsFetching(true);
-    try {
-      const params = new URLSearchParams({
-        filter: currentFilter,
-        page: String(pageNum),
-        limit: "5",
-      });
-      if (currentTag) params.set("tag", currentTag);
-
-      const res = await apiFetch(`/posts?${params.toString()}`, {}, token);
-      if (!res.ok) {
-        showToast(
-          await getErrorMessage(res, "Không thể tải bảng tin. Vui lòng thử lại."),
-          "error"
-        );
-        return;
-      }
-
-      const data: PostItem[] = await res.json();
-      if (data.length < 5) setHasMore(false);
-      setAllPosts((prev) => (isReset ? data : [...prev, ...data]));
-    } catch (err) {
-      if (err instanceof ApiError && err.status === 401) return;
-      showToast("Mất kết nối tới máy chủ. Vui lòng thử lại.", "error");
-    } finally {
-      setIsFetching(false);
-    }
-  };
-
-  const loadCourses = async (token: string) => {
+  const loadCourses = useCallback(async (token: string) => {
     try {
       const res = await apiFetch("/courses", {}, token);
       if (res.ok) {
@@ -161,31 +156,105 @@ function HomeFeed() {
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) return;
     }
-  };
+  }, []);
+
+  const loadPosts = useCallback(
+    async (
+      token: string,
+      pageNum: number,
+      currentFilter: PostFilter,
+      currentSort: PostSort,
+      currentTag: string | null,
+      currentQuery: string,
+      isReset: boolean = false
+    ) => {
+      const reqId = ++requestIdRef.current;
+      setIsFetching(true);
+      if (isReset) setIsResetting(true);
+
+      try {
+        const params = new URLSearchParams({
+          filter: currentFilter,
+          sort: currentSort,
+          page: String(pageNum),
+          limit: "5",
+        });
+        if (currentTag) params.set("tag", currentTag);
+        if (currentQuery) params.set("q", currentQuery);
+
+        const res = await apiFetch(`/posts?${params.toString()}`, {}, token);
+        if (reqId !== requestIdRef.current) return;
+
+        if (!res.ok) {
+          showToast(
+            await getErrorMessage(
+              res,
+              "Không thể tải bảng tin. Vui lòng thử lại."
+            ),
+            "error"
+          );
+          return;
+        }
+
+        const data: PostsPageResponse = await res.json();
+        setHasMore(Boolean(data.hasMore));
+        setAllPosts((prev) => {
+          if (isReset) return data.items;
+          const seen = new Set(prev.map((p) => p.id));
+          return [...prev, ...data.items.filter((p) => !seen.has(p.id))];
+        });
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 401) return;
+        if (reqId === requestIdRef.current) {
+          showToast("Mất kết nối tới máy chủ. Vui lòng thử lại.", "error");
+        }
+      } finally {
+        if (reqId === requestIdRef.current) {
+          setIsFetching(false);
+          setIsResetting(false);
+        }
+      }
+    },
+    [showToast]
+  );
 
   useEffect(() => {
     const token = tokenRef.current;
     if (!currentUserId || !token) return;
     loadPopularTags(token);
     loadCourses(token);
-  }, [currentUserId]);
+  }, [currentUserId, loadPopularTags, loadCourses]);
 
   useEffect(() => {
     const token = tokenRef.current;
     if (!currentUserId || !token) return;
     setPage(1);
     setHasMore(true);
-    loadPosts(token, 1, filter, selectedTag, true);
-  }, [currentUserId, filter, selectedTag]);
+    loadPosts(token, 1, filter, sort, selectedTag, searchQuery, true);
+  }, [currentUserId, filter, sort, selectedTag, searchQuery, loadPosts]);
 
   useEffect(() => {
     const observer = new IntersectionObserver(
       (entries) => {
         const token = tokenRef.current;
-        if (entries[0].isIntersecting && hasMore && !isFetching && token) {
+        if (
+          entries[0].isIntersecting &&
+          hasMore &&
+          !isFetching &&
+          allPosts.length > 0 &&
+          token
+        ) {
           const nextPage = page + 1;
           setPage(nextPage);
-          loadPosts(token, nextPage, filter, selectedTag, false);
+          loadPosts(
+            token,
+            nextPage,
+            filter,
+            sort,
+            selectedTag,
+            searchQuery,
+            false
+          );
         }
       },
       { threshold: 0.1 }
@@ -196,105 +265,98 @@ function HomeFeed() {
     }
 
     return () => observer.disconnect();
-  }, [hasMore, isFetching, page, filter, selectedTag]);
+  }, [
+    hasMore,
+    isFetching,
+    allPosts.length,
+    page,
+    filter,
+    sort,
+    selectedTag,
+    searchQuery,
+    loadPosts,
+  ]);
+
+  const popularCourses = useMemo(
+    () =>
+      [...courses]
+        .sort(
+          (a, b) =>
+            (b._count?.posts ?? 0) - (a._count?.posts ?? 0) ||
+            (b._count?.enrollments ?? 0) - (a._count?.enrollments ?? 0) ||
+            a.code.localeCompare(b.code)
+        )
+        .slice(0, 6),
+    [courses]
+  );
 
   if (!session) return null;
 
-  const setTagInUrl = (tagName: string | null) => {
-    const nextUrl = tagName ? `/?tag=${encodeURIComponent(tagName)}` : "/";
-    router.replace(nextUrl, { scroll: false });
+  const composerName =
+    (typeof session.user.user_metadata?.username === "string" &&
+      session.user.user_metadata.username) ||
+    session.user.email ||
+    "Bạn";
+  const composerAvatar =
+    typeof session.user.user_metadata?.avatar_url === "string"
+      ? session.user.user_metadata.avatar_url
+      : null;
+
+  const openCreateModal = (type?: "DISCUSSION" | "QA") => {
+    setModalCourseId(undefined);
+    setModalPostType(type);
+    setShowCreateModal(true);
+  };
+
+  const closeCreateModal = () => {
+    setShowCreateModal(false);
+    setModalCourseId(undefined);
+    setModalPostType(undefined);
+    handledCourseParamRef.current = null;
   };
 
   const handleToggleTag = (tagName: string) => {
-    setTagInUrl(selectedTag === tagName ? null : tagName);
+    updateUrlParams({ tag: selectedTag === tagName ? null : tagName });
   };
 
-  const handleCreatePost = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!hasContentOrDocs(content, selectedFiles.length)) {
-      setMessage({
-        text: "Vui lòng nhập nội dung hoặc đính kèm file!",
-        type: "error",
+  const handlePostCreated = (created: PostItem) => {
+    closeCreateModal();
+    setHasDraft(false);
+    showToast("Đăng bài thành công!", "success");
+
+    loadPopularTags(session.access_token);
+    loadCourses(session.access_token);
+
+    const matchesFilter = filter === "ALL" || created.type === filter;
+    const matchesTag =
+      !selectedTag || created.tags.some((t) => t.name === selectedTag);
+    const shouldResetQuery = Boolean(searchQuery);
+    const shouldSwitchToNewest = sort !== "newest";
+
+    if (
+      !matchesFilter ||
+      !matchesTag ||
+      shouldResetQuery ||
+      shouldSwitchToNewest
+    ) {
+      updateUrlParams({
+        filter: matchesFilter ? filter : null,
+        tag: matchesTag ? selectedTag : null,
+        q: null,
+        sort: null,
       });
-      return;
-    }
-
-    setIsUploading(true);
-    const uploadedDocs = [];
-
-    if (selectedFiles.length > 0) {
-      setMessage({ text: "Đang tải file lên...", type: "info" });
-      for (const file of selectedFiles) {
-        try {
-          uploadedDocs.push(await uploadToAttachments(file, "post-docs"));
-        } catch (err: any) {
-          setMessage({
-            text: `Lỗi tải file "${file.name}": ${err.message}`,
-            type: "error",
-          });
-          setIsUploading(false);
-          return;
-        }
-      }
-    }
-
-    setMessage({ text: "Đang lưu bài viết...", type: "info" });
-
-    try {
-      const res = await apiFetch(
-        "/posts",
-        {
-          method: "POST",
-          body: JSON.stringify({
-            title,
-            content,
-            isAnonymous,
-            type: postType,
-            documents: uploadedDocs,
-            tags,
-            courseId: courseId || undefined
-          }),
-        },
-        session.access_token
+    } else {
+      setPage(1);
+      setHasMore(true);
+      loadPosts(
+        session.access_token,
+        1,
+        filter,
+        sort,
+        selectedTag,
+        searchQuery,
+        true
       );
-
-      if (!res.ok) {
-        setMessage({
-          text: await getErrorMessage(res, "Có lỗi khi lưu bài viết."),
-          type: "error",
-        });
-        return;
-      }
-
-      setCourseId("")
-
-      const submittedTags = [...tags];
-      setMessage({ text: "Đăng bài thành công!", type: "success" });
-      setTitle("");
-      setContent("");
-      setTags([]);
-      setIsAnonymous(false);
-      setPostType("DISCUSSION");
-      setSelectedFiles([]);
-      localStorage.removeItem("post_draft");
-
-      if (selectedTag && !submittedTags.includes(selectedTag)) {
-        setTagInUrl(null);
-      } else {
-        setPage(1);
-        setHasMore(true);
-        loadPosts(session.access_token, 1, filter, selectedTag, true);
-      }
-      loadPopularTags(session.access_token);
-      setTimeout(() => setMessage(null), 3000);
-    } catch (err) {
-      if (err instanceof ApiError && err.status === 401) return;
-      setMessage({
-        text: "Không thể kết nối tới máy chủ để đăng bài.",
-        type: "error",
-      });
-    } finally {
-      setIsUploading(false);
     }
   };
 
@@ -338,7 +400,10 @@ function HomeFeed() {
       if (!res.ok) {
         setAllPosts(previousPosts);
         showToast(
-          await getErrorMessage(res, "Không thể gửi tương tác. Vui lòng thử lại."),
+          await getErrorMessage(
+            res,
+            "Không thể gửi tương tác. Vui lòng thử lại."
+          ),
           "error"
         );
       }
@@ -362,6 +427,7 @@ function HomeFeed() {
       return prev.map((p) => (p.id === updated.id ? updated : p));
     });
     loadPopularTags(session.access_token);
+    loadCourses(session.access_token);
     showToast("Đã cập nhật bài viết!", "success");
   };
 
@@ -383,6 +449,7 @@ function HomeFeed() {
       setAllPosts((prev) => prev.filter((p) => p.id !== deletingPost.id));
       setDeletingPost(null);
       loadPopularTags(session.access_token);
+      loadCourses(session.access_token);
       showToast("Đã xóa bài viết.", "success");
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) return;
@@ -392,298 +459,360 @@ function HomeFeed() {
     }
   };
 
-  const handleUploadInlineImage = async (file: File): Promise<string | null> => {
-    try {
-      const uploaded = await uploadToAttachments(file, "post-images");
-      return uploaded.url;
-    } catch (err: any) {
-      setMessage({
-        text: `Tải ảnh lên thất bại: ${err.message}`,
-        type: "error",
-      });
-      return null;
-    }
-  };
+  const hasActiveFilters = Boolean(selectedTag || searchQuery);
 
   return (
-    <div className="max-w-3xl mx-auto p-4 sm:p-6 space-y-6 font-sans pb-20">
-      <form
-        onSubmit={handleCreatePost}
-        className="bg-white dark:bg-zinc-900 p-6 rounded-2xl shadow-sm border border-zinc-200 dark:border-zinc-800"
-      >
-        <div className="flex gap-2 mb-4">
-          <button
-            type="button"
-            onClick={() => setPostType("DISCUSSION")}
-            className={`px-4 py-1.5 rounded-full text-sm font-semibold transition-colors ${postType === "DISCUSSION"
-              ? "bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-400"
-              : "text-zinc-500 hover:bg-zinc-100 dark:text-zinc-400 dark:hover:bg-zinc-800"
-              }`}
-          >
-            ✏️ Bài viết
-          </button>
-          <button
-            type="button"
-            onClick={() => setPostType("QA")}
-            className={`px-4 py-1.5 rounded-full text-sm font-semibold transition-colors ${postType === "QA"
-              ? "bg-purple-100 text-purple-700 dark:bg-purple-900/40 dark:text-purple-400"
-              : "text-zinc-500 hover:bg-zinc-100 dark:text-zinc-400 dark:hover:bg-zinc-800"
-              }`}
-          >
-            ❓ Hỏi đáp
-          </button>
-        </div>
-
-        <div className="space-y-4">
-          <input
-            type="text"
-            placeholder={
-              postType === "QA" ? "Câu hỏi của bạn là gì?" : "Tiêu đề bài viết..."
-            }
-            required
-            maxLength={300}
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
-            className="w-full px-4 py-3 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 focus:ring-2 focus:ring-blue-500 outline-none"
-          />
-
-          <CourseSelect courses={courses} onChange={setCourseId} value={courseId} />
-          {/* Hiển thị badge xem trước ngay dưới ô chọn môn */}
-          {selectedCourse && (
-            <CourseBadge course={selectedCourse} showName linkable={false} />
-          )}
-
-          <TagInput
-            value={tags}
-            onChange={setTags}
-            accessToken={session.access_token}
-          />
-
-          <div className="rounded-2xl border border-dashed border-zinc-300 dark:border-zinc-700 p-4 text-center space-y-3">
-            <p className="text-xs text-zinc-500">Tài liệu đính kèm (tùy chọn)</p>
-            <label className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-zinc-100 hover:bg-zinc-200 dark:bg-zinc-800 dark:hover:bg-zinc-700 text-sm font-medium cursor-pointer transition-colors">
-              <Paperclip className="w-4 h-4" />
-              <span>Thêm ảnh hoặc tài liệu</span>
-              <input
-                type="file"
-                multiple
-                className="hidden"
-                onChange={(e) => {
-                  if (e.target.files) {
-                    setSelectedFiles((prev) => [
-                      ...prev,
-                      ...Array.from(e.target.files!),
-                    ]);
-                  }
-                  e.target.value = "";
-                }}
+    <div className="max-w-6xl mx-auto p-4 sm:p-6 lg:px-8 font-sans pb-20">
+      <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_300px] gap-6 items-start">
+        {/* CỘT CHÍNH: COMPOSER GỌN + BỘ LỌC + BẢNG TIN */}
+        <div className="min-w-0 space-y-5">
+          {/* Thanh mở modal đăng bài */}
+          <div className="bg-white dark:bg-zinc-900 p-4 rounded-2xl shadow-sm border border-zinc-200 dark:border-zinc-800 space-y-3">
+            <div className="flex items-center gap-3">
+              <Avatar
+                username={composerName}
+                avatarUrl={composerAvatar}
+                size="md"
               />
-            </label>
-
-            {selectedFiles.length > 0 && (
-              <div className="flex flex-wrap justify-center gap-2 pt-1">
-                {selectedFiles.map((file, idx) => (
-                  <div
-                    key={idx}
-                    className="flex items-center gap-2 bg-blue-50 dark:bg-blue-900/30 text-blue-700 dark:text-blue-400 px-3 py-1 rounded-full text-xs font-medium"
-                  >
-                    <FileText className="w-3 h-3" /> {file.name}
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setSelectedFiles((prev) =>
-                          prev.filter((_, i) => i !== idx)
-                        )
-                      }
-                      className="hover:text-red-500"
-                    >
-                      <X className="w-3 h-3" />
-                    </button>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-
-          <RedditEditor
-            value={content}
-            onChange={setContent}
-            onUploadImage={handleUploadInlineImage}
-          />
-
-          <div className="space-y-2 pt-1">
-            {message && (
-              <p
-                className={`text-sm text-right ${message.type === "error"
-                  ? "text-red-500"
-                  : message.type === "success"
-                    ? "text-green-600 dark:text-green-400"
-                    : "text-blue-500"
-                  }`}
+              <button
+                type="button"
+                onClick={() => openCreateModal()}
+                className="flex-1 text-left px-4 py-2.5 rounded-full bg-zinc-100 hover:bg-zinc-200/80 dark:bg-zinc-800 dark:hover:bg-zinc-700/80 text-sm text-zinc-500 dark:text-zinc-400 transition-colors cursor-pointer truncate"
               >
-                {message.text}
-              </p>
-            )}
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <label className="flex items-center gap-2 cursor-pointer text-sm text-zinc-600 dark:text-zinc-400">
-                <input
-                  type="checkbox"
-                  checked={isAnonymous}
-                  onChange={(e) => setIsAnonymous(e.target.checked)}
-                  className="w-4 h-4 rounded accent-blue-600"
-                />
-                <span>Đăng ẩn danh</span>
-              </label>
+                {hasDraft
+                  ? "Tiếp tục hoàn thiện bản nháp của bạn..."
+                  : "Chia sẻ tài liệu, thảo luận hoặc đặt câu hỏi..."}
+              </button>
+            </div>
 
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-zinc-100 dark:border-zinc-800">
               <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => {
-                    localStorage.setItem(
-                      "post_draft",
-                      JSON.stringify({
-                        title,
-                        content,
-                        tags,
-                        postType,
-                        isAnonymous,
-                        courseId
-                      })
-                    );
-                    setMessage({
-                      text: "Đã lưu nháp tạm trên trình duyệt!",
-                      type: "success",
-                    });
-                  }}
-                  className="px-5 py-2 rounded-full bg-zinc-200 hover:bg-zinc-300 dark:bg-zinc-800 dark:hover:bg-zinc-700 text-sm font-semibold whitespace-nowrap shrink-0 transition-colors"
+                  onClick={() => openCreateModal("DISCUSSION")}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs sm:text-sm font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 dark:text-blue-400 dark:bg-blue-900/30 dark:hover:bg-blue-900/50 transition-colors cursor-pointer"
                 >
-                  Lưu nháp
+                  <PenSquare className="w-4 h-4" />
+                  <span>Viết bài</span>
                 </button>
                 <button
-                  type="submit"
-                  disabled={isUploading}
-                  className="px-6 py-2 rounded-full bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-sm font-semibold whitespace-nowrap shrink-0 transition-colors"
+                  type="button"
+                  onClick={() => openCreateModal("QA")}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs sm:text-sm font-semibold text-purple-700 bg-purple-50 hover:bg-purple-100 dark:text-purple-400 dark:bg-purple-900/30 dark:hover:bg-purple-900/50 transition-colors cursor-pointer"
                 >
-                  {isUploading ? "Đang xử lý..." : "Đăng bài"}
+                  <span>❓</span>
+                  <span>Hỏi đáp</span>
                 </button>
               </div>
+
+              {hasDraft && (
+                <button
+                  type="button"
+                  onClick={() => openCreateModal()}
+                  className="text-xs font-medium text-amber-600 dark:text-amber-400 hover:underline cursor-pointer"
+                >
+                  Có bản nháp đã lưu
+                </button>
+              )}
             </div>
           </div>
-        </div>
-      </form>
 
-      {/* Tabs lọc loại bài */}
-      <div className="flex space-x-2 border-b border-zinc-200 dark:border-zinc-800 pb-px">
-        {["ALL", "DISCUSSION", "QA"].map((tab) => (
-          <button
-            key={tab}
-            onClick={() => setFilter(tab as any)}
-            className={`px-4 py-2 font-semibold text-sm transition-colors border-b-2 ${filter === tab
-              ? "border-blue-600 text-blue-600 dark:border-blue-400 dark:text-blue-400"
-              : "border-transparent text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-300"
-              }`}
-          >
-            {tab === "ALL"
-              ? "Tất cả Bảng tin"
-              : tab === "DISCUSSION"
-                ? "Bài viết"
-                : "Hỏi & Đáp"}
-          </button>
-        ))}
-      </div>
+          {/* Tabs lọc loại bài & Chuyển kiểu sắp xếp */}
+          <div className="flex flex-wrap items-end justify-between gap-3 border-b border-zinc-200 dark:border-zinc-800">
+            <div className="flex space-x-1 sm:space-x-2">
+              {(["ALL", "DISCUSSION", "QA"] as const).map((tab) => (
+                <button
+                  key={tab}
+                  type="button"
+                  onClick={() => updateUrlParams({ filter: tab })}
+                  className={`px-3 sm:px-4 py-2 font-semibold text-sm transition-colors border-b-2 -mb-px cursor-pointer ${filter === tab
+                      ? "border-blue-600 text-blue-600 dark:border-blue-400 dark:text-blue-400"
+                      : "border-transparent text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-300"
+                    }`}
+                >
+                  {tab === "ALL"
+                    ? "Tất cả"
+                    : tab === "DISCUSSION"
+                      ? "Bài viết"
+                      : "Hỏi & Đáp"}
+                </button>
+              ))}
+            </div>
 
-      {/* Thanh thẻ phổ biến & trạng thái đang lọc */}
-      {(popularTags.length > 0 || selectedTag) && (
-        <div className="space-y-2.5">
+            <div className="flex items-center gap-1 p-1 mb-1.5 rounded-xl bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800">
+              <button
+                type="button"
+                onClick={() => updateUrlParams({ sort: "newest" })}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${sort === "newest"
+                    ? "bg-white dark:bg-zinc-800 text-zinc-900 dark:text-white shadow-xs"
+                    : "text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200"
+                  }`}
+              >
+                <Clock className="w-3.5 h-3.5" />
+                <span>Mới nhất</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => updateUrlParams({ sort: "top" })}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${sort === "top"
+                    ? "bg-white dark:bg-zinc-800 text-orange-600 dark:text-orange-400 shadow-xs"
+                    : "text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200"
+                  }`}
+              >
+                <Flame className="w-3.5 h-3.5" />
+                <span>Nổi bật</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Dải thẻ phổ biến trên màn hình nhỏ (desktop đã có sidebar) */}
           {popularTags.length > 0 && (
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span className="text-xs text-zinc-500 mr-1">Thẻ phổ biến:</span>
+            <div className="flex lg:hidden items-center gap-1.5 overflow-x-auto pb-1">
+              <span className="text-xs text-zinc-500 shrink-0 mr-1">Thẻ:</span>
               {popularTags.map((tag) => (
-                <TagBadge
-                  key={tag.id}
-                  name={tag.name}
-                  count={tag._count?.posts}
-                  active={selectedTag === tag.name}
-                  onClick={handleToggleTag}
-                />
+                <div key={tag.id} className="shrink-0">
+                  <TagBadge
+                    name={tag.name}
+                    count={tag._count?.posts}
+                    active={selectedTag === tag.name}
+                    onClick={handleToggleTag}
+                  />
+                </div>
               ))}
             </div>
           )}
 
-          {selectedTag && (
-            <div className="flex items-center gap-2 text-sm text-zinc-600 dark:text-zinc-400">
-              <span>Đang lọc theo thẻ:</span>
-              <TagBadge name={selectedTag} active onClick={handleToggleTag} />
+          {/* Trạng thái đang lọc theo từ khóa / thẻ */}
+          {hasActiveFilters && (
+            <div className="flex flex-wrap items-center gap-2 text-sm text-zinc-600 dark:text-zinc-400 bg-white dark:bg-zinc-900 px-4 py-2.5 rounded-xl border border-zinc-200 dark:border-zinc-800">
+              <span>Đang lọc:</span>
+              {searchQuery && (
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md text-xs font-semibold bg-blue-50 text-blue-700 border border-blue-200 dark:bg-blue-900/30 dark:text-blue-300 dark:border-blue-800">
+                  <Search className="w-3 h-3" />
+                  <span className="max-w-48 truncate">{searchQuery}</span>
+                  <button
+                    type="button"
+                    onClick={() => updateUrlParams({ q: null })}
+                    className="hover:text-red-500 cursor-pointer"
+                    aria-label="Xóa từ khóa tìm kiếm"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                </span>
+              )}
+              {selectedTag && (
+                <TagBadge
+                  name={selectedTag}
+                  active
+                  onClick={handleToggleTag}
+                />
+              )}
               <button
                 type="button"
-                onClick={() => setTagInUrl(null)}
-                className="text-xs text-blue-600 dark:text-blue-400 hover:underline ml-1"
+                onClick={() => updateUrlParams({ q: null, tag: null })}
+                className="text-xs text-blue-600 dark:text-blue-400 hover:underline ml-auto cursor-pointer"
               >
                 Xóa bộ lọc
               </button>
             </div>
           )}
+
+          {/* Danh sách bài viết */}
+          {isResetting && allPosts.length === 0 ? (
+            <div className="py-16 flex justify-center">
+              <Loader2 className="w-7 h-7 animate-spin text-blue-500" />
+            </div>
+          ) : (
+            <div
+              className={`space-y-5 transition-opacity ${isResetting ? "opacity-60 pointer-events-none" : "opacity-100"
+                }`}
+            >
+              {allPosts.length === 0 && !isFetching ? (
+                <div className="text-center py-12 px-4 bg-white dark:bg-zinc-900 rounded-2xl border border-zinc-200 dark:border-zinc-800 space-y-2">
+                  <p className="text-zinc-600 dark:text-zinc-400 font-medium">
+                    {searchQuery && selectedTag
+                      ? `Không tìm thấy bài viết khớp "${searchQuery}" với thẻ "${selectedTag}".`
+                      : searchQuery
+                        ? `Không tìm thấy bài viết nào khớp "${searchQuery}".`
+                        : selectedTag
+                          ? `Chưa có bài viết nào với thẻ "${selectedTag}".`
+                          : "Chưa có bài viết nào."}
+                  </p>
+                  {hasActiveFilters && (
+                    <button
+                      type="button"
+                      onClick={() => updateUrlParams({ q: null, tag: null })}
+                      className="text-sm text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+                    >
+                      Xóa bộ lọc để xem toàn bộ bảng tin
+                    </button>
+                  )}
+                </div>
+              ) : (
+                allPosts.map((post) => (
+                  <PostCard
+                    key={post.id}
+                    post={post}
+                    currentUserId={session.user.id}
+                    accessToken={session.access_token}
+                    selectedTag={selectedTag}
+                    onTagClick={handleToggleTag}
+                    onReact={handleReact}
+                    onEditClick={(target) => setEditingPost(target)}
+                    onDeleteClick={(target) => {
+                      setDeleteError(null);
+                      setDeletingPost(target);
+                    }}
+                    onCommentCountChange={(postId, delta) =>
+                      setAllPosts((prev) =>
+                        prev.map((p) =>
+                          p.id === postId
+                            ? {
+                              ...p,
+                              _count: {
+                                ...p._count,
+                                comments: Math.max(
+                                  0,
+                                  (p._count?.comments || 0) + delta
+                                ),
+                              },
+                            }
+                            : p
+                        )
+                      )
+                    }
+                    onNotify={showToast}
+                  />
+                ))
+              )}
+
+              {hasMore && (
+                <div
+                  ref={observerTarget}
+                  className="py-8 flex justify-center items-center"
+                >
+                  {isFetching && !isResetting && (
+                    <Loader2 className="w-6 h-6 animate-spin text-blue-500" />
+                  )}
+                </div>
+              )}
+              {!hasMore && allPosts.length > 0 && (
+                <div className="text-center py-8 text-sm text-zinc-500">
+                  Bạn đã xem hết bảng tin 🎉
+                </div>
+              )}
+            </div>
+          )}
         </div>
-      )}
 
-      <div className="space-y-6">
-        {allPosts.length === 0 && !isFetching ? (
-          <div className="text-center py-10 text-zinc-500">
-            {selectedTag
-              ? `Chưa có bài viết nào với thẻ "${selectedTag}".`
-              : "Chưa có bài viết nào."}
-          </div>
-        ) : (
-          allPosts.map((post) => (
-            <PostCard
-              key={post.id}
-              post={post}
-              currentUserId={session.user.id}
-              accessToken={session.access_token}
-              selectedTag={selectedTag}
-              onTagClick={handleToggleTag}
-              onReact={handleReact}
-              onEditClick={(target) => setEditingPost(target)}
-              onDeleteClick={(target) => {
-                setDeleteError(null);
-                setDeletingPost(target);
-              }}
-              onCommentCountChange={(postId, delta) =>
-                setAllPosts((prev) =>
-                  prev.map((p) =>
-                    p.id === postId
-                      ? {
-                        ...p,
-                        _count: {
-                          ...p._count,
-                          comments: Math.max(0, (p._count?.comments || 0) + delta),
-                        },
-                      }
-                      : p
-                  )
-                )
-              }
-              onNotify={showToast}
-            />
-          ))
-        )}
+        {/* SIDEBAR DESKTOP */}
+        <aside className="hidden lg:block lg:sticky lg:top-24 space-y-5">
+          {/* Thẻ phổ biến */}
+          <div className="bg-white dark:bg-zinc-900 rounded-2xl p-5 border border-zinc-200 dark:border-zinc-800 shadow-sm space-y-3">
+            <div className="flex items-center justify-between">
+              <h2 className="text-sm font-bold text-zinc-900 dark:text-white flex items-center gap-2">
+                <Tag className="w-4 h-4 text-blue-500" />
+                <span>Thẻ phổ biến</span>
+              </h2>
+              {selectedTag && (
+                <button
+                  type="button"
+                  onClick={() => updateUrlParams({ tag: null })}
+                  className="text-xs text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+                >
+                  Bỏ lọc
+                </button>
+              )}
+            </div>
 
-        {hasMore && (
-          <div
-            ref={observerTarget}
-            className="py-8 flex justify-center items-center"
-          >
-            {isFetching && (
-              <Loader2 className="w-6 h-6 animate-spin text-blue-500" />
+            {popularTags.length > 0 ? (
+              <div className="flex flex-wrap gap-1.5">
+                {popularTags.map((tag) => (
+                  <TagBadge
+                    key={tag.id}
+                    name={tag.name}
+                    count={tag._count?.posts}
+                    active={selectedTag === tag.name}
+                    onClick={handleToggleTag}
+                  />
+                ))}
+              </div>
+            ) : (
+              <p className="text-xs text-zinc-500">Chưa có thẻ nào.</p>
             )}
           </div>
-        )}
-        {!hasMore && allPosts.length > 0 && (
-          <div className="text-center py-8 text-sm text-zinc-500">
-            Bạn đã xem hết bảng tin 🎉
+
+          {/* Môn học nổi bật */}
+          <div className="bg-white dark:bg-zinc-900 rounded-2xl p-5 border border-zinc-200 dark:border-zinc-800 shadow-sm space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-sm font-bold text-zinc-900 dark:text-white flex items-center gap-2">
+                <GraduationCap className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                <span>Môn học nổi bật</span>
+              </h2>
+              <Link
+                href="/courses"
+                className="text-xs font-medium text-blue-600 dark:text-blue-400 hover:underline shrink-0"
+              >
+                Xem tất cả
+              </Link>
+            </div>
+
+            {popularCourses.length > 0 ? (
+              <div className="space-y-2">
+                {popularCourses.map((course) => (
+                  <Link
+                    key={course.id}
+                    href={`/courses/${course.id}`}
+                    className="group block p-2.5 -mx-1.5 rounded-xl hover:bg-zinc-50 dark:hover:bg-zinc-800/60 transition-colors"
+                  >
+                    <div className="flex items-center gap-2 mb-1">
+                      <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200/70 dark:bg-emerald-900/30 dark:text-emerald-400 dark:border-emerald-800/70 shrink-0">
+                        <BookOpen className="w-3 h-3" />
+                        {course.code}
+                      </span>
+                    </div>
+                    <p className="text-sm font-semibold text-zinc-800 dark:text-zinc-200 group-hover:text-blue-600 dark:group-hover:text-blue-400 transition-colors line-clamp-1">
+                      {course.name}
+                    </p>
+                    <div className="flex items-center gap-3 mt-1 text-[11px] text-zinc-500">
+                      <span className="inline-flex items-center gap-1">
+                        <FileText className="w-3 h-3" />
+                        {course._count?.posts ?? 0} bài
+                      </span>
+                      <span className="inline-flex items-center gap-1">
+                        <Users className="w-3 h-3" />
+                        {course._count?.enrollments ?? 0} SV
+                      </span>
+                    </div>
+                  </Link>
+                ))}
+              </div>
+            ) : (
+              <div className="text-xs text-zinc-500 space-y-1.5">
+                <p>Chưa có môn học nào.</p>
+                <Link
+                  href="/courses"
+                  className="inline-block text-blue-600 dark:text-blue-400 hover:underline"
+                >
+                  Thêm môn học đầu tiên →
+                </Link>
+              </div>
+            )}
           </div>
-        )}
+        </aside>
       </div>
+
+      {showCreateModal && (
+        <CreatePostModal
+          accessToken={session.access_token}
+          courses={courses}
+          initialCourseId={modalCourseId}
+          initialPostType={modalPostType}
+          onClose={closeCreateModal}
+          onCreated={handlePostCreated}
+          onDraftSaved={() => setHasDraft(true)}
+        />
+      )}
 
       {editingPost && (
         <EditPostModal
@@ -722,7 +851,7 @@ function HomeFeed() {
           <button
             type="button"
             onClick={() => setToast(null)}
-            className="opacity-80 hover:opacity-100"
+            className="opacity-80 hover:opacity-100 cursor-pointer"
             aria-label="Đóng thông báo"
           >
             <X className="w-4 h-4" />

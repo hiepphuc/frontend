@@ -1,3 +1,6 @@
+export type PostFilter = "ALL" | "DISCUSSION" | "QA";
+export type PostSort = "newest" | "top";
+
 export interface PostAuthor {
   id: string;
   username: string;
@@ -45,6 +48,13 @@ export interface PostItem {
   _count: { comments: number };
   createdAt: string;
   updatedAt: string;
+}
+
+export interface PostsPageResponse {
+  items: PostItem[];
+  hasMore: boolean;
+  page: number;
+  limit: number;
 }
 
 export interface CommentItem {
