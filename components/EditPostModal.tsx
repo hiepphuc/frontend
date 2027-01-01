@@ -4,6 +4,8 @@ import { useEffect, useState } from "react";
 import { AlertCircle, FileText, Loader2, Paperclip, X } from "lucide-react";
 import RedditEditor from "@/components/RedditEditor";
 import TagInput from "@/components/TagInput";
+import CourseSelect from "@/components/CourseSelect";
+import { CourseItem } from "@/lib/courses";
 import { apiFetch, ApiError, getErrorMessage } from "@/lib/api";
 import { uploadToAttachments } from "@/lib/storage";
 import {
@@ -16,6 +18,7 @@ import {
 interface EditPostModalProps {
   post: PostItem;
   accessToken: string;
+  courses?: CourseItem[];
   onClose: () => void;
   onSaved: (updated: PostItem) => void;
 }
@@ -23,12 +26,17 @@ interface EditPostModalProps {
 export default function EditPostModal({
   post,
   accessToken,
+  courses,
   onClose,
   onSaved,
 }: EditPostModalProps) {
   const [postType, setPostType] = useState<"DISCUSSION" | "QA">(post.type);
   const [title, setTitle] = useState(post.title);
   const [content, setContent] = useState(post.content);
+  const [courseId, setCourseId] = useState<string>(
+    post.courseId || post.course?.id || ""
+  );
+  const [courseList, setCourseList] = useState<CourseItem[]>(courses ?? []);
   const [tags, setTags] = useState<string[]>(post.tags.map((t) => t.name));
   const [isAnonymous, setIsAnonymous] = useState(post.isAnonymous);
 
@@ -40,6 +48,23 @@ export default function EditPostModal({
   const [saving, setSaving] = useState(false);
   const [statusText, setStatusText] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (courses !== undefined) {
+      setCourseList(courses);
+      return;
+    }
+    let active = true;
+    apiFetch("/courses", {}, accessToken)
+      .then((res) => (res.ok ? res.json() : []))
+      .then((data) => {
+        if (active && Array.isArray(data)) setCourseList(data);
+      })
+      .catch(() => { });
+    return () => {
+      active = false;
+    };
+  }, [courses, accessToken]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -97,6 +122,7 @@ export default function EditPostModal({
             content,
             type: postType,
             isAnonymous,
+            courseId: courseId || null,
             tags,
             keepDocumentIds: existingDocs.map((doc) => doc.id),
             newDocuments: uploadedNewDocs,
@@ -159,22 +185,20 @@ export default function EditPostModal({
             <button
               type="button"
               onClick={() => setPostType("DISCUSSION")}
-              className={`px-4 py-1.5 rounded-full text-sm font-semibold transition-colors ${
-                postType === "DISCUSSION"
+              className={`px-4 py-1.5 rounded-full text-sm font-semibold transition-colors ${postType === "DISCUSSION"
                   ? "bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-400"
                   : "text-zinc-500 hover:bg-zinc-100 dark:text-zinc-400 dark:hover:bg-zinc-800"
-              }`}
+                }`}
             >
               ✏️ Bài viết
             </button>
             <button
               type="button"
               onClick={() => setPostType("QA")}
-              className={`px-4 py-1.5 rounded-full text-sm font-semibold transition-colors ${
-                postType === "QA"
+              className={`px-4 py-1.5 rounded-full text-sm font-semibold transition-colors ${postType === "QA"
                   ? "bg-purple-100 text-purple-700 dark:bg-purple-900/40 dark:text-purple-400"
                   : "text-zinc-500 hover:bg-zinc-100 dark:text-zinc-400 dark:hover:bg-zinc-800"
-              }`}
+                }`}
             >
               ❓ Hỏi đáp
             </button>
@@ -192,6 +216,12 @@ export default function EditPostModal({
             className="w-full px-4 py-3 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 focus:ring-2 focus:ring-blue-500 outline-none"
           />
 
+          <CourseSelect
+            courses={courseList}
+            value={courseId}
+            onChange={setCourseId}
+            placeholder="-- Không gắn môn học --"
+          />
           <TagInput value={tags} onChange={setTags} accessToken={accessToken} />
 
           {/* Tài liệu đính kèm hiện có & thêm mới */}

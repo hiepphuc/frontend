@@ -21,6 +21,7 @@ import PostContent from "@/components/PostContent";
 import PostAttachments from "@/components/PostAttachments";
 import TagBadge from "@/components/TagBadge";
 import CommentSection from "@/components/CommentSection";
+import CourseBadge from "@/components/CourseBadge";
 import {
   countReaction,
   hasReacted,
@@ -227,9 +228,10 @@ export default function PostCard({
         <PostContent html={post.content} />
         <PostAttachments documents={post.documents} />
 
-        {post.tags && post.tags.length > 0 && (
-          <div className="flex flex-wrap gap-1.5 mt-4">
-            {post.tags.map((tag) => (
+        {(post.course || (post.tags && post.tags.length > 0)) && (
+          <div className="flex flex-wrap items-center gap-1.5 mt-4">
+            {post.course && <CourseBadge course={post.course} />}
+            {post.tags?.map((tag) => (
               <TagBadge
                 key={tag.id}
                 name={tag.name}
@@ -248,11 +250,10 @@ export default function PostCard({
             <button
               type="button"
               onClick={() => onReact(post.id, "UPVOTE")}
-              className={`p-2 rounded-l-full hover:bg-zinc-200 dark:hover:bg-zinc-700 transition-colors cursor-pointer ${
-                hasReacted(post.reactions, "UPVOTE", currentUserId)
+              className={`p-2 rounded-l-full hover:bg-zinc-200 dark:hover:bg-zinc-700 transition-colors cursor-pointer ${hasReacted(post.reactions, "UPVOTE", currentUserId)
                   ? "text-orange-500"
                   : "text-zinc-500"
-              }`}
+                }`}
             >
               <ArrowBigUp
                 className="w-5 h-5"
@@ -264,24 +265,22 @@ export default function PostCard({
               />
             </button>
             <span
-              className={`px-2 font-bold text-sm ${
-                qaScore > 0
+              className={`px-2 font-bold text-sm ${qaScore > 0
                   ? "text-orange-500"
                   : qaScore < 0
-                  ? "text-blue-500"
-                  : "text-zinc-600 dark:text-zinc-400"
-              }`}
+                    ? "text-blue-500"
+                    : "text-zinc-600 dark:text-zinc-400"
+                }`}
             >
               {qaScore}
             </span>
             <button
               type="button"
               onClick={() => onReact(post.id, "DOWNVOTE")}
-              className={`p-2 rounded-r-full hover:bg-zinc-200 dark:hover:bg-zinc-700 transition-colors cursor-pointer ${
-                hasReacted(post.reactions, "DOWNVOTE", currentUserId)
+              className={`p-2 rounded-r-full hover:bg-zinc-200 dark:hover:bg-zinc-700 transition-colors cursor-pointer ${hasReacted(post.reactions, "DOWNVOTE", currentUserId)
                   ? "text-blue-500"
                   : "text-zinc-500"
-              }`}
+                }`}
             >
               <ArrowBigDown
                 className="w-5 h-5"
@@ -298,11 +297,10 @@ export default function PostCard({
             <button
               type="button"
               onClick={() => onReact(post.id, "LIKE")}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium transition-colors cursor-pointer ${
-                hasReacted(post.reactions, "LIKE", currentUserId)
+              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium transition-colors cursor-pointer ${hasReacted(post.reactions, "LIKE", currentUserId)
                   ? "text-blue-600 bg-blue-50 dark:bg-blue-900/20"
                   : "text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800"
-              }`}
+                }`}
             >
               <ThumbsUp className="w-4 h-4" />
               <span className="hidden sm:inline">Thích</span>
@@ -315,11 +313,10 @@ export default function PostCard({
             <button
               type="button"
               onClick={() => onReact(post.id, "INSIGHTFUL")}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium transition-colors cursor-pointer ${
-                hasReacted(post.reactions, "INSIGHTFUL", currentUserId)
+              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium transition-colors cursor-pointer ${hasReacted(post.reactions, "INSIGHTFUL", currentUserId)
                   ? "text-yellow-600 bg-yellow-50 dark:bg-yellow-900/20"
                   : "text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800"
-              }`}
+                }`}
             >
               <Lightbulb className="w-4 h-4" />
               <span className="hidden sm:inline">Sáng giá</span>
@@ -332,11 +329,10 @@ export default function PostCard({
             <button
               type="button"
               onClick={() => onReact(post.id, "CELEBRATE")}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium transition-colors cursor-pointer ${
-                hasReacted(post.reactions, "CELEBRATE", currentUserId)
+              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium transition-colors cursor-pointer ${hasReacted(post.reactions, "CELEBRATE", currentUserId)
                   ? "text-green-600 bg-green-50 dark:bg-green-900/20"
                   : "text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800"
-              }`}
+                }`}
             >
               <PartyPopper className="w-4 h-4" />
               <span className="hidden sm:inline">Chúc mừng</span>
@@ -349,11 +345,10 @@ export default function PostCard({
             <button
               type="button"
               onClick={() => onReact(post.id, "FUNNY")}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium transition-colors cursor-pointer ${
-                hasReacted(post.reactions, "FUNNY", currentUserId)
+              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium transition-colors cursor-pointer ${hasReacted(post.reactions, "FUNNY", currentUserId)
                   ? "text-purple-600 bg-purple-50 dark:bg-purple-900/20"
                   : "text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800"
-              }`}
+                }`}
             >
               <Smile className="w-4 h-4" />
               <span className="hidden sm:inline">Hài hước</span>

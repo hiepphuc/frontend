@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useState } from "react";
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/components/AuthProvider";
-import { User, LogOut, BookOpen } from "lucide-react";
+import { User, LogOut, BookOpen, GraduationCap } from "lucide-react";
 
 export default function Navbar() {
   const { session } = useAuth();
@@ -31,6 +31,13 @@ export default function Navbar() {
           </Link>
 
           <div className="flex items-center gap-4 sm:gap-6">
+            <Link
+              href="/courses"
+              className="flex items-center gap-2 text-sm font-medium text-zinc-600 hover:text-blue-600 dark:text-zinc-300 dark:hover:text-blue-400 transition-colors"
+            >
+              <GraduationCap className="w-5 h-5" />
+              <span className="hidden sm:inline">Môn học</span>
+            </Link>
             <Link
               href="/profile"
               className="flex items-center gap-2 text-sm font-medium text-zinc-600 hover:text-blue-600 dark:text-zinc-300 dark:hover:text-blue-400 transition-colors"

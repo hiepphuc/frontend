@@ -18,6 +18,9 @@ import TagBadge from "@/components/TagBadge";
 import PostCard from "@/components/PostCard";
 import EditPostModal from "@/components/EditPostModal";
 import ConfirmDeleteModal from "@/components/ConfirmDeleteModal";
+import CourseSelect from "@/components/CourseSelect";
+import CourseBadge from "@/components/CourseBadge";
+import { CourseItem } from "@/lib/courses";
 import { uploadToAttachments } from "@/lib/storage";
 import { apiFetch, ApiError, getErrorMessage } from "@/lib/api";
 import { hasContentOrDocs, PostItem } from "@/lib/posts";
@@ -31,6 +34,7 @@ function HomeFeed() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const selectedTag = searchParams.get("tag") || null;
+  const initialCourseId = searchParams.get("courseId") || "";
 
   const currentUserId = session?.user?.id;
   const tokenRef = useRef<string | undefined>(undefined);
@@ -44,6 +48,10 @@ function HomeFeed() {
   const [title, setTitle] = useState("");
   const [content, setContent] = useState("");
   const [tags, setTags] = useState<string[]>([]);
+  const [courseId, setCourseId] = useState("");
+  const [courses, setCourses] = useState<CourseItem[]>([]);
+  const selectedCourse = courses.find((c) => c.id === courseId);
+
   const [isAnonymous, setIsAnonymous] = useState(false);
   const [postType, setPostType] = useState<"DISCUSSION" | "QA">("DISCUSSION");
   const [filter, setFilter] = useState<"ALL" | "DISCUSSION" | "QA">("ALL");
@@ -83,12 +91,19 @@ function HomeFeed() {
       if (draft.content) setContent(draft.content);
       if (Array.isArray(draft.tags)) setTags(draft.tags);
       if (draft.postType) setPostType(draft.postType);
+      if (draft.courseId && !initialCourseId) setCourseId(draft.courseId);
       if (typeof draft.isAnonymous === "boolean")
         setIsAnonymous(draft.isAnonymous);
     } catch {
       localStorage.removeItem("post_draft");
     }
-  }, []);
+  }, [initialCourseId]);
+
+  useEffect(() => {
+    if (initialCourseId) {
+      setCourseId(initialCourseId);
+    }
+  }, [initialCourseId]);
 
   const loadPopularTags = async (token: string) => {
     try {
@@ -137,6 +152,24 @@ function HomeFeed() {
     }
   };
 
+  const loadCourses = async (token: string) => {
+    try {
+      const res = await apiFetch("/courses", {}, token);
+      if (res.ok) {
+        setCourses(await res.json());
+      }
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) return;
+    }
+  };
+
+  useEffect(() => {
+    const token = tokenRef.current;
+    if (!currentUserId || !token) return;
+    loadPopularTags(token);
+    loadCourses(token);
+  }, [currentUserId]);
+
   useEffect(() => {
     const token = tokenRef.current;
     if (!currentUserId || !token) return;
@@ -144,12 +177,6 @@ function HomeFeed() {
     setHasMore(true);
     loadPosts(token, 1, filter, selectedTag, true);
   }, [currentUserId, filter, selectedTag]);
-
-  useEffect(() => {
-    const token = tokenRef.current;
-    if (!currentUserId || !token) return;
-    loadPopularTags(token);
-  }, [currentUserId]);
 
   useEffect(() => {
     const observer = new IntersectionObserver(
@@ -225,6 +252,7 @@ function HomeFeed() {
             type: postType,
             documents: uploadedDocs,
             tags,
+            courseId: courseId || undefined
           }),
         },
         session.access_token
@@ -237,6 +265,8 @@ function HomeFeed() {
         });
         return;
       }
+
+      setCourseId("")
 
       const submittedTags = [...tags];
       setMessage({ text: "Đăng bài thành công!", type: "success" });
@@ -386,8 +416,8 @@ function HomeFeed() {
             type="button"
             onClick={() => setPostType("DISCUSSION")}
             className={`px-4 py-1.5 rounded-full text-sm font-semibold transition-colors ${postType === "DISCUSSION"
-                ? "bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-400"
-                : "text-zinc-500 hover:bg-zinc-100 dark:text-zinc-400 dark:hover:bg-zinc-800"
+              ? "bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-400"
+              : "text-zinc-500 hover:bg-zinc-100 dark:text-zinc-400 dark:hover:bg-zinc-800"
               }`}
           >
             ✏️ Bài viết
@@ -396,8 +426,8 @@ function HomeFeed() {
             type="button"
             onClick={() => setPostType("QA")}
             className={`px-4 py-1.5 rounded-full text-sm font-semibold transition-colors ${postType === "QA"
-                ? "bg-purple-100 text-purple-700 dark:bg-purple-900/40 dark:text-purple-400"
-                : "text-zinc-500 hover:bg-zinc-100 dark:text-zinc-400 dark:hover:bg-zinc-800"
+              ? "bg-purple-100 text-purple-700 dark:bg-purple-900/40 dark:text-purple-400"
+              : "text-zinc-500 hover:bg-zinc-100 dark:text-zinc-400 dark:hover:bg-zinc-800"
               }`}
           >
             ❓ Hỏi đáp
@@ -416,6 +446,12 @@ function HomeFeed() {
             onChange={(e) => setTitle(e.target.value)}
             className="w-full px-4 py-3 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 focus:ring-2 focus:ring-blue-500 outline-none"
           />
+
+          <CourseSelect courses={courses} onChange={setCourseId} value={courseId} />
+          {/* Hiển thị badge xem trước ngay dưới ô chọn môn */}
+          {selectedCourse && (
+            <CourseBadge course={selectedCourse} showName linkable={false} />
+          )}
 
           <TagInput
             value={tags}
@@ -479,10 +515,10 @@ function HomeFeed() {
             {message && (
               <p
                 className={`text-sm text-right ${message.type === "error"
-                    ? "text-red-500"
-                    : message.type === "success"
-                      ? "text-green-600 dark:text-green-400"
-                      : "text-blue-500"
+                  ? "text-red-500"
+                  : message.type === "success"
+                    ? "text-green-600 dark:text-green-400"
+                    : "text-blue-500"
                   }`}
               >
                 {message.text}
@@ -511,6 +547,7 @@ function HomeFeed() {
                         tags,
                         postType,
                         isAnonymous,
+                        courseId
                       })
                     );
                     setMessage({
@@ -542,8 +579,8 @@ function HomeFeed() {
             key={tab}
             onClick={() => setFilter(tab as any)}
             className={`px-4 py-2 font-semibold text-sm transition-colors border-b-2 ${filter === tab
-                ? "border-blue-600 text-blue-600 dark:border-blue-400 dark:text-blue-400"
-                : "border-transparent text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-300"
+              ? "border-blue-600 text-blue-600 dark:border-blue-400 dark:text-blue-400"
+              : "border-transparent text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-300"
               }`}
           >
             {tab === "ALL"
@@ -654,6 +691,7 @@ function HomeFeed() {
           accessToken={session.access_token}
           onClose={() => setEditingPost(null)}
           onSaved={handlePostSaved}
+          courses={courses}
         />
       )}
 

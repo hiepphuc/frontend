@@ -6,7 +6,9 @@ import { useAuth } from "@/components/AuthProvider";
 import ProfileView from "@/components/ProfileView";
 import EditProfileModal from "@/components/EditProfileModal";
 import { apiFetch, ApiError, getErrorMessage } from "@/lib/api";
-import { AchievementItem, UserProfile } from "@/lib/profile";
+import { AchievementItem, EnrollmentItem, UserProfile } from "@/lib/profile";
+import { CourseItem } from "@/lib/courses";
+
 
 type Toast = { text: string; type: "success" | "error" } | null;
 
@@ -20,6 +22,7 @@ export default function ProfilePage() {
   }, [session?.access_token]);
 
   const [profile, setProfile] = useState<UserProfile | null>(null);
+  const [courses, setCourses] = useState<CourseItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [showEditModal, setShowEditModal] = useState(false);
@@ -41,13 +44,19 @@ export default function ProfilePage() {
       setLoading(true);
       setError(null);
       try {
-        const res = await apiFetch("/users/me", {}, token);
+        const [profileRes, coursesRes] = await Promise.all([
+          apiFetch("/users/me", {}, token),
+          apiFetch("/courses", {}, token),
+        ]);
         if (!active) return;
-        if (!res.ok) {
-          setError(await getErrorMessage(res, "Không thể tải hồ sơ."));
+        if (!profileRes.ok) {
+          setError(await getErrorMessage(profileRes, "Không thể tải hồ sơ."));
           return;
         }
-        setProfile(await res.json());
+        setProfile(await profileRes.json());
+        if (coursesRes.ok) {
+          setCourses(await coursesRes.json());
+        }
       } catch (err) {
         if (err instanceof ApiError && err.status === 401) return;
         if (active) setError("Mất kết nối tới máy chủ khi tải hồ sơ.");
@@ -55,6 +64,7 @@ export default function ProfilePage() {
         if (active) setLoading(false);
       }
     };
+
 
     fetchProfile();
     return () => {
@@ -134,6 +144,119 @@ export default function ProfilePage() {
     }
   };
 
+  const handleAddEnrollment = async (payload: {
+    courseId: string;
+    semester: string;
+    grade: string;
+  }): Promise<string | null> => {
+    if (!session) return "Phiên đăng nhập không hợp lệ.";
+    try {
+      const res = await apiFetch(
+        "/users/me/enrollments",
+        {
+          method: "POST",
+          body: JSON.stringify({
+            courseId: payload.courseId,
+            semester: payload.semester,
+            grade: payload.grade || null,
+          }),
+        },
+        session.access_token
+      );
+      if (!res.ok) {
+        return await getErrorMessage(res, "Không thể thêm học phần.");
+      }
+
+      const created: EnrollmentItem = await res.json();
+      setProfile((prev) =>
+        prev
+          ? {
+            ...prev,
+            enrollments: [created, ...prev.enrollments].sort((a, b) =>
+              b.semester.localeCompare(a.semester)
+            ),
+          }
+          : prev
+      );
+      showToast("Đã thêm học phần!", "success");
+      return null;
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) return null;
+      return "Mất kết nối khi lưu học phần.";
+    }
+  };
+
+  const handleUpdateEnrollment = async (
+    id: string,
+    payload: { semester: string; grade: string }
+  ): Promise<string | null> => {
+    if (!session) return "Phiên đăng nhập không hợp lệ.";
+    try {
+      const res = await apiFetch(
+        `/users/me/enrollments/${encodeURIComponent(id)}`,
+        {
+          method: "PATCH",
+          body: JSON.stringify({
+            semester: payload.semester,
+            grade: payload.grade || null,
+          }),
+        },
+        session.access_token
+      );
+      if (!res.ok) {
+        return await getErrorMessage(res, "Không thể cập nhật học phần.");
+      }
+
+      const updated: EnrollmentItem = await res.json();
+      setProfile((prev) =>
+        prev
+          ? {
+            ...prev,
+            enrollments: prev.enrollments
+              .map((en) => (en.id === id ? updated : en))
+              .sort((a, b) => b.semester.localeCompare(a.semester)),
+          }
+          : prev
+      );
+      showToast("Đã cập nhật học phần!", "success");
+      return null;
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) return null;
+      return "Mất kết nối khi cập nhật học phần.";
+    }
+  };
+
+  const handleDeleteEnrollment = async (id: string) => {
+    if (!session) return;
+    try {
+      const res = await apiFetch(
+        `/users/me/enrollments/${encodeURIComponent(id)}`,
+        { method: "DELETE" },
+        session.access_token
+      );
+      if (!res.ok) {
+        showToast(
+          await getErrorMessage(res, "Không thể xóa học phần."),
+          "error"
+        );
+        return;
+      }
+
+      setProfile((prev) =>
+        prev
+          ? {
+            ...prev,
+            enrollments: prev.enrollments.filter((en) => en.id !== id),
+          }
+          : prev
+      );
+      showToast("Đã xóa học phần.", "success");
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) return;
+      showToast("Mất kết nối khi xóa học phần.", "error");
+    }
+  };
+
   if (!session) return null;
   if (loading) return <div className="text-center p-10">Đang tải hồ sơ...</div>;
   if (error || !profile) {
@@ -150,9 +273,13 @@ export default function ProfilePage() {
         <ProfileView
           profile={profile}
           isOwner
+          courses={courses}
           onEditClick={() => setShowEditModal(true)}
           onAddAchievement={handleAddAchievement}
           onDeleteAchievement={handleDeleteAchievement}
+          onAddEnrollment={handleAddEnrollment}
+          onUpdateEnrollment={handleUpdateEnrollment}
+          onDeleteEnrollment={handleDeleteEnrollment}
         />
       </div>
 

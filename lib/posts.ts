@@ -31,6 +31,13 @@ export interface PostItem {
   content: string;
   isAnonymous: boolean;
   isOwner: boolean;
+  courseId?: string | null;
+  course?: {
+    id: string;
+    code: string;
+    name: string;
+    faculty: string;
+  } | null;
   author: PostAuthor;
   documents: PostDocument[];
   reactions: PostReaction[];

@@ -16,10 +16,14 @@ import {
   Plus,
   ThumbsUp,
   Trash2,
+  Check,
+  X
 } from "lucide-react";
 import Avatar from "@/components/Avatar";
 import TagBadge from "@/components/TagBadge";
+import CourseSelect from "@/components/CourseSelect";
 import { safeExternalUrl, UserProfile } from "@/lib/profile";
+import { CourseItem } from "@/lib/courses";
 import Link from "next/link";
 
 function PostTextPreview({ html }: { html: string }) {
@@ -48,6 +52,7 @@ function PostTextPreview({ html }: { html: string }) {
 interface ProfileViewProps {
   profile: UserProfile;
   isOwner: boolean;
+  courses?: CourseItem[];
   onEditClick?: () => void;
   onAddAchievement?: (payload: {
     title: string;
@@ -55,14 +60,28 @@ interface ProfileViewProps {
     date: string;
   }) => Promise<string | null>;
   onDeleteAchievement?: (id: string) => Promise<void>;
+  onAddEnrollment?: (payload: {
+    courseId: string;
+    semester: string;
+    grade: string;
+  }) => Promise<string | null>;
+  onUpdateEnrollment?: (
+    id: string,
+    payload: { semester: string; grade: string }
+  ) => Promise<string | null>;
+  onDeleteEnrollment?: (id: string) => Promise<void>;
 }
 
 export default function ProfileView({
   profile,
   isOwner,
+  courses,
   onEditClick,
   onAddAchievement,
   onDeleteAchievement,
+  onAddEnrollment,
+  onUpdateEnrollment,
+  onDeleteEnrollment
 }: ProfileViewProps) {
   const [showAchForm, setShowAchForm] = useState(false);
   const [achTitle, setAchTitle] = useState("");
@@ -71,6 +90,20 @@ export default function ProfileView({
   const [achSaving, setAchSaving] = useState(false);
   const [achError, setAchError] = useState<string | null>(null);
   const [deletingAchId, setDeletingAchId] = useState<string | null>(null);
+
+  const [showEnForm, setShowEnForm] = useState(false);
+  const [enCourseId, setEnCourseId] = useState("");
+  const [enSemester, setEnSemester] = useState("");
+  const [enGrade, setEnGrade] = useState("");
+  const [enSaving, setEnSaving] = useState(false);
+  const [enError, setEnError] = useState<string | null>(null);
+
+  const [editingEnId, setEditingEnId] = useState<string | null>(null);
+  const [editEnSemester, setEditEnSemester] = useState("");
+  const [editEnGrade, setEditEnGrade] = useState("");
+  const [enEditSaving, setEnEditSaving] = useState(false);
+  const [enEditError, setEnEditError] = useState<string | null>(null);
+  const [deletingEnId, setDeletingEnId] = useState<string | null>(null);
 
   const githubHref = safeExternalUrl(profile.githubUrl);
   const linkedinHref = safeExternalUrl(profile.linkedinUrl);
@@ -108,6 +141,66 @@ export default function ProfileView({
     setDeletingAchId(id);
     await onDeleteAchievement(id);
     setDeletingAchId(null);
+  };
+
+  const handleCreateEnrollment = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onAddEnrollment) return;
+    if (!enCourseId) {
+      setEnError("Vui lòng chọn môn học.");
+      return;
+    }
+    if (!enSemester.trim()) {
+      setEnError("Vui lòng nhập học kỳ.");
+      return;
+    }
+
+    setEnSaving(true);
+    setEnError(null);
+    const errMsg = await onAddEnrollment({
+      courseId: enCourseId,
+      semester: enSemester.trim(),
+      grade: enGrade.trim(),
+    });
+    setEnSaving(false);
+
+    if (errMsg) {
+      setEnError(errMsg);
+      return;
+    }
+
+    setEnCourseId("");
+    setEnSemester("");
+    setEnGrade("");
+    setShowEnForm(false);
+  };
+
+  const handleSaveEnrollmentEdit = async (id: string) => {
+    if (!onUpdateEnrollment) return;
+    if (!editEnSemester.trim()) {
+      setEnEditError("Học kỳ không được để trống.");
+      return;
+    }
+    setEnEditSaving(true);
+    setEnEditError(null);
+    const errMsg = await onUpdateEnrollment(id, {
+      semester: editEnSemester.trim(),
+      grade: editEnGrade.trim(),
+    });
+    setEnEditSaving(false);
+
+    if (errMsg) {
+      setEnEditError(errMsg);
+      return;
+    }
+    setEditingEnId(null);
+  };
+
+  const handleDeleteEn = async (id: string) => {
+    if (!onDeleteEnrollment) return;
+    setDeletingEnId(id);
+    await onDeleteEnrollment(id);
+    setDeletingEnId(null);
   };
 
   return (
@@ -292,9 +385,96 @@ export default function ProfileView({
 
         {/* Môn học & Điểm số */}
         <div className="bg-white dark:bg-zinc-900 rounded-2xl p-6 border border-zinc-200 dark:border-zinc-800 shadow-sm">
-          <h2 className="text-xl font-bold text-zinc-900 dark:text-white mb-4 flex items-center">
-            <BookOpen className="w-6 h-6 mr-2 text-blue-500" /> Lịch sử Môn học
-          </h2>
+          <div className="flex items-center justify-between gap-2 mb-4 flex-wrap">
+            <h2 className="text-xl font-bold text-zinc-900 dark:text-white flex items-center">
+              <BookOpen className="w-6 h-6 mr-2 text-blue-500" /> Lịch sử Môn học
+            </h2>
+            {isOwner && onAddEnrollment && (
+              <button
+                type="button"
+                onClick={() => {
+                  setShowEnForm((prev) => !prev);
+                  setEnError(null);
+                }}
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-semibold bg-blue-100 text-blue-700 hover:bg-blue-200 dark:bg-blue-900/40 dark:text-blue-300 dark:hover:bg-blue-900/60 transition-colors cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>{showEnForm ? "Đóng" : "Thêm môn học"}</span>
+              </button>
+            )}
+          </div>
+
+          {isOwner && showEnForm && (
+            <form
+              onSubmit={handleCreateEnrollment}
+              className="mb-5 p-4 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 space-y-3"
+            >
+              {enError && (
+                <p className="text-xs text-red-500 flex items-center gap-1.5">
+                  <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                  <span>{enError}</span>
+                </p>
+              )}
+              <CourseSelect
+                courses={courses || []}
+                value={enCourseId}
+                onChange={setEnCourseId}
+                placeholder="-- Chọn môn học --"
+                required
+              />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <input
+                  type="text"
+                  required
+                  maxLength={40}
+                  placeholder="Học kỳ (VD: HK1 2025-2026)"
+                  value={enSemester}
+                  onChange={(e) => setEnSemester(e.target.value)}
+                  className="px-3 py-2 rounded-lg bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 text-sm outline-none focus:ring-2 focus:ring-blue-500"
+                />
+                <input
+                  type="text"
+                  maxLength={10}
+                  placeholder="Điểm (VD: A, B+, 8.5 - tùy chọn)"
+                  value={enGrade}
+                  onChange={(e) => setEnGrade(e.target.value)}
+                  className="px-3 py-2 rounded-lg bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 text-sm outline-none focus:ring-2 focus:ring-blue-500"
+                />
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <Link
+                  href="/courses"
+                  className="text-xs text-blue-600 dark:text-blue-400 hover:underline"
+                >
+                  Chưa thấy môn học? Tạo mới tại trang Môn học →
+                </Link>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowEnForm(false)}
+                    className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-zinc-200 dark:bg-zinc-800 hover:bg-zinc-300 dark:hover:bg-zinc-700 cursor-pointer"
+                  >
+                    Hủy
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={enSaving}
+                    className="px-4 py-1.5 rounded-lg text-xs font-semibold bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white cursor-pointer"
+                  >
+                    {enSaving ? "Đang lưu..." : "Lưu học phần"}
+                  </button>
+                </div>
+              </div>
+            </form>
+          )}
+
+          {enEditError && (
+            <p className="text-xs text-red-500 flex items-center gap-1.5 mb-3">
+              <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+              <span>{enEditError}</span>
+            </p>
+          )}
+
           {profile.enrollments?.length > 0 ? (
             <div className="overflow-x-auto">
               <table className="w-full text-left text-sm text-zinc-600 dark:text-zinc-300">
@@ -303,31 +483,119 @@ export default function ProfileView({
                     <th className="px-4 py-3 rounded-tl-lg">Mã Môn</th>
                     <th className="px-4 py-3">Tên Môn Học</th>
                     <th className="px-4 py-3">Học Kỳ</th>
-                    <th className="px-4 py-3 rounded-tr-lg text-center">
-                      Điểm
-                    </th>
+                    <th className="px-4 py-3 text-center">Điểm</th>
+                    {isOwner && (
+                      <th className="px-3 py-3 rounded-tr-lg text-right">
+                        Thao tác
+                      </th>
+                    )}
                   </tr>
                 </thead>
                 <tbody>
-                  {profile.enrollments.map((en) => (
-                    <tr
-                      key={en.id}
-                      className="border-b border-zinc-100 dark:border-zinc-800 last:border-0"
-                    >
-                      <td className="px-4 py-3 font-medium text-blue-600 dark:text-blue-400">
-                        {en.course.code}
-                      </td>
-                      <td className="px-4 py-3 font-medium text-zinc-900 dark:text-zinc-100">
-                        {en.course.name}
-                      </td>
-                      <td className="px-4 py-3">{en.semester}</td>
-                      <td className="px-4 py-3 text-center">
-                        <span className="inline-block px-2 py-1 bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400 rounded-md font-bold">
-                          {en.grade || "-"}
-                        </span>
-                      </td>
-                    </tr>
-                  ))}
+                  {profile.enrollments.map((en) => {
+                    const isEditingRow = editingEnId === en.id;
+                    return (
+                      <tr
+                        key={en.id}
+                        className="border-b border-zinc-100 dark:border-zinc-800 last:border-0"
+                      >
+                        <td className="px-4 py-3 font-medium">
+                          <Link
+                            href={`/courses/${en.course.id}`}
+                            className="text-emerald-600 hover:text-emerald-700 dark:text-emerald-400 hover:underline"
+                          >
+                            {en.course.code}
+                          </Link>
+                        </td>
+                        <td className="px-4 py-3 font-medium text-zinc-900 dark:text-zinc-100">
+                          {en.course.name}
+                        </td>
+                        <td className="px-4 py-3">
+                          {isEditingRow ? (
+                            <input
+                              type="text"
+                              maxLength={40}
+                              value={editEnSemester}
+                              onChange={(e) => setEditEnSemester(e.target.value)}
+                              className="w-36 px-2 py-1 rounded-md bg-white dark:bg-zinc-950 border border-zinc-300 dark:border-zinc-700 text-xs outline-none focus:ring-2 focus:ring-blue-500"
+                            />
+                          ) : (
+                            en.semester
+                          )}
+                        </td>
+                        <td className="px-4 py-3 text-center">
+                          {isEditingRow ? (
+                            <input
+                              type="text"
+                              maxLength={10}
+                              value={editEnGrade}
+                              placeholder="-"
+                              onChange={(e) => setEditEnGrade(e.target.value)}
+                              className="w-16 px-2 py-1 text-center rounded-md bg-white dark:bg-zinc-950 border border-zinc-300 dark:border-zinc-700 text-xs outline-none focus:ring-2 focus:ring-blue-500"
+                            />
+                          ) : (
+                            <span className="inline-block px-2 py-1 bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400 rounded-md font-bold">
+                              {en.grade || "-"}
+                            </span>
+                          )}
+                        </td>
+                        {isOwner && (
+                          <td className="px-3 py-3 text-right whitespace-nowrap">
+                            {isEditingRow ? (
+                              <div className="inline-flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  disabled={enEditSaving}
+                                  onClick={() => handleSaveEnrollmentEdit(en.id)}
+                                  className="p-1.5 rounded-lg text-green-600 hover:bg-green-50 dark:hover:bg-green-950/40 disabled:opacity-50 cursor-pointer"
+                                  title="Lưu"
+                                >
+                                  <Check className="w-4 h-4" />
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={enEditSaving}
+                                  onClick={() => {
+                                    setEditingEnId(null);
+                                    setEnEditError(null);
+                                  }}
+                                  className="p-1.5 rounded-lg text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800 disabled:opacity-50 cursor-pointer"
+                                  title="Hủy"
+                                >
+                                  <X className="w-4 h-4" />
+                                </button>
+                              </div>
+                            ) : (
+                              <div className="inline-flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEnEditError(null);
+                                    setEditingEnId(en.id);
+                                    setEditEnSemester(en.semester);
+                                    setEditEnGrade(en.grade || "");
+                                  }}
+                                  className="p-1.5 rounded-lg text-zinc-400 hover:text-blue-600 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
+                                  title="Sửa học phần"
+                                >
+                                  <Pencil className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={deletingEnId === en.id}
+                                  onClick={() => handleDeleteEn(en.id)}
+                                  className="p-1.5 rounded-lg text-zinc-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-950/40 disabled:opacity-50 transition-colors cursor-pointer"
+                                  title="Xóa học phần"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            )}
+                          </td>
+                        )}
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
