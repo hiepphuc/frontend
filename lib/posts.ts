@@ -1,5 +1,6 @@
 export type PostFilter = "ALL" | "DISCUSSION" | "QA";
 export type PostSort = "newest" | "top";
+export type QaResolvedFilter = "all" | "true" | "false";
 
 export interface PostAuthor {
   id: string;
@@ -34,6 +35,8 @@ export interface PostItem {
   content: string;
   isAnonymous: boolean;
   isOwner: boolean;
+  isResolved: boolean;
+  acceptedCommentId?: string | null;
   courseId?: string | null;
   course?: {
     id: string;
@@ -63,8 +66,24 @@ export interface CommentItem {
   isAnonymous: boolean;
   isOwner: boolean;
   postId: string;
+  parentId?: string | null;
   author: PostAuthor;
   createdAt: string;
+}
+
+export interface DeleteCommentResponse {
+  deleted: boolean;
+  id: string;
+  postId: string;
+  deletedCount: number;
+  isResolved: boolean;
+  acceptedCommentId: string | null;
+}
+
+export interface AcceptAnswerResponse {
+  id: string;
+  isResolved: boolean;
+  acceptedCommentId: string | null;
 }
 
 export const isImageFile = (fileName: string) =>

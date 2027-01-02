@@ -27,6 +27,7 @@ import {
   PostItem,
   PostSort,
   PostsPageResponse,
+  QaResolvedFilter
 } from "@/lib/posts";
 
 type Toast = { text: string; type: "success" | "error" } | null;
@@ -50,6 +51,7 @@ export default function CourseDetailPage() {
 
   const [posts, setPosts] = useState<PostItem[]>([]);
   const [filter, setFilter] = useState<PostFilter>("ALL");
+  const [resolvedFilter, setResolvedFilter] = useState<QaResolvedFilter>("all");
   const [sort, setSort] = useState<PostSort>("newest");
   const [page, setPage] = useState(1);
   const [hasMore, setHasMore] = useState(true);
@@ -113,6 +115,7 @@ export default function CourseDetailPage() {
       pageNum: number,
       currentFilter: PostFilter,
       currentSort: PostSort,
+      currentResolved: QaResolvedFilter,
       isReset: boolean
     ) => {
       if (!courseId) return;
@@ -126,6 +129,11 @@ export default function CourseDetailPage() {
           page: String(pageNum),
           limit: "5",
         });
+
+        if (currentFilter === "QA" && currentResolved !== "all") {
+          qs.set("resolved", currentResolved);
+        }
+
         const res = await apiFetch(`/posts?${qs.toString()}`, {}, token);
         if (reqId !== requestIdRef.current) return;
 
@@ -161,8 +169,8 @@ export default function CourseDetailPage() {
     if (!currentUserId || !courseId || !token) return;
     setPage(1);
     setHasMore(true);
-    loadPosts(token, 1, filter, sort, true);
-  }, [currentUserId, courseId, filter, sort, loadPosts]);
+    loadPosts(token, 1, filter, sort, resolvedFilter, true);
+  }, [currentUserId, courseId, filter, sort, loadPosts, resolvedFilter]);
 
   useEffect(() => {
     const observer = new IntersectionObserver(
@@ -177,7 +185,7 @@ export default function CourseDetailPage() {
         ) {
           const nextPage = page + 1;
           setPage(nextPage);
-          loadPosts(token, nextPage, filter, sort, false);
+          loadPosts(token, nextPage, filter, sort, resolvedFilter, false);
         }
       },
       { threshold: 0.1 }
@@ -185,7 +193,7 @@ export default function CourseDetailPage() {
 
     if (observerTarget.current) observer.observe(observerTarget.current);
     return () => observer.disconnect();
-  }, [hasMore, isFetching, posts.length, page, filter, sort, loadPosts]);
+  }, [hasMore, isFetching, posts.length, page, filter, sort, loadPosts, resolvedFilter]);
 
   const handleReact = async (postId: string, reactionType: string) => {
     if (!session) return;
@@ -368,10 +376,13 @@ export default function CourseDetailPage() {
                 <button
                   key={tab}
                   type="button"
-                  onClick={() => setFilter(tab)}
+                  onClick={() => {
+                    setFilter(tab);
+                    if (tab !== "QA") setResolvedFilter("all");
+                  }}
                   className={`px-4 py-2 font-semibold text-sm transition-colors border-b-2 -mb-px cursor-pointer ${filter === tab
-                      ? "border-blue-600 text-blue-600 dark:border-blue-400 dark:text-blue-400"
-                      : "border-transparent text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-300"
+                    ? "border-blue-600 text-blue-600 dark:border-blue-400 dark:text-blue-400"
+                    : "border-transparent text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-300"
                     }`}
                 >
                   {tab === "ALL"
@@ -388,8 +399,8 @@ export default function CourseDetailPage() {
                 type="button"
                 onClick={() => setSort("newest")}
                 className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${sort === "newest"
-                    ? "bg-white dark:bg-zinc-800 text-zinc-900 dark:text-white shadow-xs"
-                    : "text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200"
+                  ? "bg-white dark:bg-zinc-800 text-zinc-900 dark:text-white shadow-xs"
+                  : "text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200"
                   }`}
               >
                 <Clock className="w-3.5 h-3.5" />
@@ -399,8 +410,8 @@ export default function CourseDetailPage() {
                 type="button"
                 onClick={() => setSort("top")}
                 className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${sort === "top"
-                    ? "bg-white dark:bg-zinc-800 text-orange-600 dark:text-orange-400 shadow-xs"
-                    : "text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200"
+                  ? "bg-white dark:bg-zinc-800 text-orange-600 dark:text-orange-400 shadow-xs"
+                  : "text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200"
                   }`}
               >
                 <Flame className="w-3.5 h-3.5" />
@@ -408,6 +419,31 @@ export default function CourseDetailPage() {
               </button>
             </div>
           </div>
+
+          {filter === "QA" && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(
+                [
+                  { value: "all", label: "Tất cả câu hỏi" },
+                  { value: "false", label: "Chưa giải quyết" },
+                  { value: "true", label: "Đã giải quyết" },
+                ] as const
+              ).map((item) => (
+                <button
+                  key={item.value}
+                  type="button"
+                  onClick={() => setResolvedFilter(item.value)}
+                  className={`px-3 py-1 rounded-full text-xs font-semibold transition-colors cursor-pointer ${
+                    resolvedFilter === item.value
+                      ? "bg-emerald-600 text-white"
+                      : "bg-zinc-100 text-zinc-700 hover:bg-zinc-200 dark:bg-zinc-800 dark:text-zinc-300 dark:hover:bg-zinc-700"
+                  }`}
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
+          )}
 
           <div className="space-y-6">
             {posts.length === 0 && !isFetching ? (
@@ -449,6 +485,19 @@ export default function CourseDetailPage() {
                     )
                   }
                   onNotify={showToast}
+                  onAcceptedAnswerChange={(postId, data) =>
+                    setPosts((prev) =>
+                      prev.map((p) =>
+                        p.id === postId
+                          ? {
+                              ...p,
+                              isResolved: data.isResolved,
+                              acceptedCommentId: data.acceptedCommentId,
+                            }
+                          : p
+                      )
+                    )
+                  }
                 />
               ))
             )}

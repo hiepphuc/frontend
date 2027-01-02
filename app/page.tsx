@@ -40,6 +40,7 @@ import {
   PostItem,
   PostSort,
   PostsPageResponse,
+  QaResolvedFilter
 } from "@/lib/posts";
 import { TagItem } from "@/lib/tags";
 
@@ -56,6 +57,12 @@ function HomeFeed() {
   const filter: PostFilter =
     rawFilter === "DISCUSSION" || rawFilter === "QA" ? rawFilter : "ALL";
   const sort: PostSort = searchParams.get("sort") === "top" ? "top" : "newest";
+  const rawResolved = searchParams.get("resolved");
+  const resolvedFilter: QaResolvedFilter =
+    filter === "QA" && (rawResolved === "true" || rawResolved === "false")
+      ? rawResolved
+      : "all";
+
   const initialCourseId = searchParams.get("courseId") || "";
 
   const currentUserId = session?.user?.id;
@@ -107,7 +114,8 @@ function HomeFeed() {
           value === null ||
           value === "" ||
           (key === "filter" && value === "ALL") ||
-          (key === "sort" && value === "newest");
+          (key === "sort" && value === "newest") ||
+          (key === "resolved" && value === "all");
         if (shouldRemove) {
           next.delete(key);
         } else {
@@ -166,6 +174,7 @@ function HomeFeed() {
       currentSort: PostSort,
       currentTag: string | null,
       currentQuery: string,
+      currentResolved: QaResolvedFilter,
       isReset: boolean = false
     ) => {
       const reqId = ++requestIdRef.current;
@@ -181,6 +190,9 @@ function HomeFeed() {
         });
         if (currentTag) params.set("tag", currentTag);
         if (currentQuery) params.set("q", currentQuery);
+        if (currentFilter === "QA" && currentResolved !== "all") {
+          params.set("resolved", currentResolved);
+        }
 
         const res = await apiFetch(`/posts?${params.toString()}`, {}, token);
         if (reqId !== requestIdRef.current) return;
@@ -230,8 +242,8 @@ function HomeFeed() {
     if (!currentUserId || !token) return;
     setPage(1);
     setHasMore(true);
-    loadPosts(token, 1, filter, sort, selectedTag, searchQuery, true);
-  }, [currentUserId, filter, sort, selectedTag, searchQuery, loadPosts]);
+    loadPosts(token, 1, filter, sort, selectedTag, searchQuery, resolvedFilter, true);
+  }, [currentUserId, filter, sort, selectedTag, searchQuery, loadPosts, resolvedFilter]);
 
   useEffect(() => {
     const observer = new IntersectionObserver(
@@ -253,6 +265,7 @@ function HomeFeed() {
             sort,
             selectedTag,
             searchQuery,
+            resolvedFilter,
             false
           );
         }
@@ -275,6 +288,7 @@ function HomeFeed() {
     selectedTag,
     searchQuery,
     loadPosts,
+    resolvedFilter
   ]);
 
   const popularCourses = useMemo(
@@ -332,18 +346,21 @@ function HomeFeed() {
       !selectedTag || created.tags.some((t) => t.name === selectedTag);
     const shouldResetQuery = Boolean(searchQuery);
     const shouldSwitchToNewest = sort !== "newest";
+    const shouldResetResolved = filter === "QA" && resolvedFilter === "true";
 
     if (
       !matchesFilter ||
       !matchesTag ||
       shouldResetQuery ||
-      shouldSwitchToNewest
+      shouldSwitchToNewest ||
+      shouldResetResolved
     ) {
       updateUrlParams({
         filter: matchesFilter ? filter : null,
         tag: matchesTag ? selectedTag : null,
         q: null,
         sort: null,
+         ...(shouldResetResolved ? { resolved: null } : {})
       });
     } else {
       setPage(1);
@@ -355,6 +372,7 @@ function HomeFeed() {
         sort,
         selectedTag,
         searchQuery,
+        resolvedFilter,
         true
       );
     }
@@ -524,10 +542,15 @@ function HomeFeed() {
                 <button
                   key={tab}
                   type="button"
-                  onClick={() => updateUrlParams({ filter: tab })}
+                  onClick={() =>
+                    updateUrlParams({
+                      filter: tab,
+                      resolved: tab === "QA" ? resolvedFilter : null,
+                    })
+                  }
                   className={`px-3 sm:px-4 py-2 font-semibold text-sm transition-colors border-b-2 -mb-px cursor-pointer ${filter === tab
-                      ? "border-blue-600 text-blue-600 dark:border-blue-400 dark:text-blue-400"
-                      : "border-transparent text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-300"
+                    ? "border-blue-600 text-blue-600 dark:border-blue-400 dark:text-blue-400"
+                    : "border-transparent text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-300"
                     }`}
                 >
                   {tab === "ALL"
@@ -544,8 +567,8 @@ function HomeFeed() {
                 type="button"
                 onClick={() => updateUrlParams({ sort: "newest" })}
                 className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${sort === "newest"
-                    ? "bg-white dark:bg-zinc-800 text-zinc-900 dark:text-white shadow-xs"
-                    : "text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200"
+                  ? "bg-white dark:bg-zinc-800 text-zinc-900 dark:text-white shadow-xs"
+                  : "text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200"
                   }`}
               >
                 <Clock className="w-3.5 h-3.5" />
@@ -555,8 +578,8 @@ function HomeFeed() {
                 type="button"
                 onClick={() => updateUrlParams({ sort: "top" })}
                 className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${sort === "top"
-                    ? "bg-white dark:bg-zinc-800 text-orange-600 dark:text-orange-400 shadow-xs"
-                    : "text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200"
+                  ? "bg-white dark:bg-zinc-800 text-orange-600 dark:text-orange-400 shadow-xs"
+                  : "text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200"
                   }`}
               >
                 <Flame className="w-3.5 h-3.5" />
@@ -564,6 +587,31 @@ function HomeFeed() {
               </button>
             </div>
           </div>
+
+          {filter === "QA" && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(
+                [
+                  { value: "all", label: "Tất cả câu hỏi" },
+                  { value: "false", label: "Chưa giải quyết" },
+                  { value: "true", label: "Đã giải quyết" },
+                ] as const
+              ).map((item) => (
+                <button
+                  key={item.value}
+                  type="button"
+                  onClick={() => updateUrlParams({ resolved: item.value })}
+                  className={`px-3 py-1 rounded-full text-xs font-semibold transition-colors cursor-pointer ${
+                    resolvedFilter === item.value
+                      ? "bg-emerald-600 text-white"
+                      : "bg-zinc-100 text-zinc-700 hover:bg-zinc-200 dark:bg-zinc-800 dark:text-zinc-300 dark:hover:bg-zinc-700"
+                  }`}
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
+          )}
 
           {/* Dải thẻ phổ biến trên màn hình nhỏ (desktop đã có sidebar) */}
           {popularTags.length > 0 && (
@@ -682,6 +730,19 @@ function HomeFeed() {
                       )
                     }
                     onNotify={showToast}
+                    onAcceptedAnswerChange={(postId, data) =>
+                      setAllPosts((prev) =>
+                        prev.map((p) =>
+                          p.id === postId
+                            ? {
+                                ...p,
+                                isResolved: data.isResolved,
+                                acceptedCommentId: data.acceptedCommentId,
+                              }
+                            : p
+                        )
+                      )
+                    }
                   />
                 ))
               )}

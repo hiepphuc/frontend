@@ -5,6 +5,7 @@ import Link from "next/link";
 import {
   ArrowBigDown,
   ArrowBigUp,
+  CheckCircle2,
   ExternalLink,
   Lightbulb,
   Link2,
@@ -41,6 +42,10 @@ interface PostCardProps {
   onDeleteClick: (post: PostItem) => void;
   onCommentCountChange: (postId: string, delta: number) => void;
   onNotify?: (text: string, type: "success" | "error") => void;
+  onAcceptedAnswerChange?: (
+    postId: string,
+    data: { isResolved: boolean; acceptedCommentId: string | null }
+  ) => void;
 }
 
 export default function PostCard({
@@ -55,6 +60,7 @@ export default function PostCard({
   onDeleteClick,
   onCommentCountChange,
   onNotify,
+  onAcceptedAnswerChange
 }: PostCardProps) {
   const [showComments, setShowComments] = useState(isDetailView);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -94,6 +100,20 @@ export default function PostCard({
         : `/users/${post.author.id}`
       : null;
 
+  const qaStatusBadge =
+    post.type === "QA" ? (
+      post.isResolved ? (
+        <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400 text-[11px] font-semibold rounded-full">
+          <CheckCircle2 className="w-3 h-3" />
+          Đã giải quyết
+        </span>
+      ) : (
+        <span className="px-2 py-0.5 bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-400 border border-amber-200/70 dark:border-amber-800/60 text-[11px] font-medium rounded-full">
+          Chưa giải quyết
+        </span>
+      )
+    ) : null;
+
   return (
     <article className="border border-zinc-200 dark:border-zinc-800 rounded-2xl bg-white dark:bg-zinc-900 shadow-sm">
       <div className="p-6">
@@ -116,6 +136,7 @@ export default function PostCard({
                       Q&A
                     </span>
                   )}
+                  {qaStatusBadge}
                 </span>
                 <span className="block text-xs text-zinc-500">
                   {new Date(post.createdAt).toLocaleDateString("vi-VN")}
@@ -133,7 +154,9 @@ export default function PostCard({
                     <span className="px-2 py-0.5 bg-purple-100 text-purple-700 dark:bg-purple-900/30 dark:text-purple-400 text-xs rounded-full">
                       Q&A
                     </span>
+
                   )}
+                  {qaStatusBadge}
                   {post.isAnonymous && post.isOwner && (
                     <span className="px-2 py-0.5 bg-zinc-200 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-400 text-[11px] rounded-full">
                       bài của bạn
@@ -251,8 +274,8 @@ export default function PostCard({
               type="button"
               onClick={() => onReact(post.id, "UPVOTE")}
               className={`p-2 rounded-l-full hover:bg-zinc-200 dark:hover:bg-zinc-700 transition-colors cursor-pointer ${hasReacted(post.reactions, "UPVOTE", currentUserId)
-                  ? "text-orange-500"
-                  : "text-zinc-500"
+                ? "text-orange-500"
+                : "text-zinc-500"
                 }`}
             >
               <ArrowBigUp
@@ -266,10 +289,10 @@ export default function PostCard({
             </button>
             <span
               className={`px-2 font-bold text-sm ${qaScore > 0
-                  ? "text-orange-500"
-                  : qaScore < 0
-                    ? "text-blue-500"
-                    : "text-zinc-600 dark:text-zinc-400"
+                ? "text-orange-500"
+                : qaScore < 0
+                  ? "text-blue-500"
+                  : "text-zinc-600 dark:text-zinc-400"
                 }`}
             >
               {qaScore}
@@ -278,8 +301,8 @@ export default function PostCard({
               type="button"
               onClick={() => onReact(post.id, "DOWNVOTE")}
               className={`p-2 rounded-r-full hover:bg-zinc-200 dark:hover:bg-zinc-700 transition-colors cursor-pointer ${hasReacted(post.reactions, "DOWNVOTE", currentUserId)
-                  ? "text-blue-500"
-                  : "text-zinc-500"
+                ? "text-blue-500"
+                : "text-zinc-500"
                 }`}
             >
               <ArrowBigDown
@@ -298,8 +321,8 @@ export default function PostCard({
               type="button"
               onClick={() => onReact(post.id, "LIKE")}
               className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium transition-colors cursor-pointer ${hasReacted(post.reactions, "LIKE", currentUserId)
-                  ? "text-blue-600 bg-blue-50 dark:bg-blue-900/20"
-                  : "text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+                ? "text-blue-600 bg-blue-50 dark:bg-blue-900/20"
+                : "text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800"
                 }`}
             >
               <ThumbsUp className="w-4 h-4" />
@@ -314,8 +337,8 @@ export default function PostCard({
               type="button"
               onClick={() => onReact(post.id, "INSIGHTFUL")}
               className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium transition-colors cursor-pointer ${hasReacted(post.reactions, "INSIGHTFUL", currentUserId)
-                  ? "text-yellow-600 bg-yellow-50 dark:bg-yellow-900/20"
-                  : "text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+                ? "text-yellow-600 bg-yellow-50 dark:bg-yellow-900/20"
+                : "text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800"
                 }`}
             >
               <Lightbulb className="w-4 h-4" />
@@ -330,8 +353,8 @@ export default function PostCard({
               type="button"
               onClick={() => onReact(post.id, "CELEBRATE")}
               className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium transition-colors cursor-pointer ${hasReacted(post.reactions, "CELEBRATE", currentUserId)
-                  ? "text-green-600 bg-green-50 dark:bg-green-900/20"
-                  : "text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+                ? "text-green-600 bg-green-50 dark:bg-green-900/20"
+                : "text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800"
                 }`}
             >
               <PartyPopper className="w-4 h-4" />
@@ -346,8 +369,8 @@ export default function PostCard({
               type="button"
               onClick={() => onReact(post.id, "FUNNY")}
               className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium transition-colors cursor-pointer ${hasReacted(post.reactions, "FUNNY", currentUserId)
-                  ? "text-purple-600 bg-purple-50 dark:bg-purple-900/20"
-                  : "text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+                ? "text-purple-600 bg-purple-50 dark:bg-purple-900/20"
+                : "text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800"
                 }`}
             >
               <Smile className="w-4 h-4" />
@@ -390,6 +413,10 @@ export default function PostCard({
             postId={post.id}
             accessToken={accessToken}
             currentUserId={currentUserId}
+            postType={post.type}
+            isPostOwner={post.isOwner}
+            acceptedCommentId={post.acceptedCommentId ?? null}
+            onAcceptedChange={(data) => onAcceptedAnswerChange?.(post.id, data)}
             onCountChange={(delta) => onCommentCountChange(post.id, delta)}
             onNotify={onNotify}
           />

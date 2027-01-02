@@ -209,6 +209,17 @@ export default function PostDetailPage() {
             )
           }
           onNotify={showToast}
+          onAcceptedAnswerChange={(_id, data) =>
+            setPost((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    isResolved: data.isResolved,
+                    acceptedCommentId: data.acceptedCommentId,
+                  }
+                : prev
+            )
+          }
         />
       )}
 

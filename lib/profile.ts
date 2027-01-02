@@ -20,6 +20,7 @@ export interface EnrollmentItem {
 export interface ProfilePost {
   id: string;
   type: "DISCUSSION" | "QA";
+  isResolved?: boolean;
   title: string;
   content: string;
   createdAt: string;

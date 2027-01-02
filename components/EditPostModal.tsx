@@ -204,6 +204,12 @@ export default function EditPostModal({
             </button>
           </div>
 
+          {post.type === "QA" && post.isResolved && postType === "DISCUSSION" && (
+            <p className="text-xs text-amber-600 dark:text-amber-400">
+              Chuyển sang Bài viết sẽ gỡ trạng thái câu trả lời được chấp nhận.
+            </p>
+          )}
+
           <input
             type="text"
             required
